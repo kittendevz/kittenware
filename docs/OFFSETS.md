@@ -25,19 +25,33 @@ offset check: ... non-zero, ... inside libroblox, ... outside
 
 Any offsets reported as outside the module mean something is wrong and the executor will refuse to start.
 
+## Offset helper
+
+There is a separate helper repo for inspecting and updating offsets: <https://github.com/kittendevz/kittenware-offsets>.
+
+It can inspect a Roblox APK or `libroblox.so`, verify the headers against the current build, and translate offsets from an old binary to a new one:
+
+```bash
+python3 -m kittenware_offsets inspect ~/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client
+python3 -m kittenware_offsets verify split_config.x86_64.apk --repo .
+python3 -m kittenware_offsets diff old-libroblox.so new-libroblox.so --repo .
+python3 -m kittenware_offsets diff old-libroblox.so new-libroblox.so --repo . --write
+```
+
+The helper updates matched values in `android_rvas.hpp`, `luau_vm_offsets.hpp`, and the `verified` namespace in `linux_offsets.hpp`, plus the build ID and SHA-256. It does not update layout offsets, bytecode/type versions, or the hardcoded Vulkan hook and table offsets in `Module/src/platform/linux_entry.cpp`. Always review unresolved entries, run the tests, and do a live check before releasing.
+
 ## Updating for a new Roblox build
 
-1. Find the new `libroblox.so` build ID from the Roblox APK or Sober logs and update `linux_offsets.hpp`.
-2. Open the new `libroblox.so` in your reverse engineering tool of choice and find the functions and tables listed in `android_rvas.hpp`.
-3. Update the RVAs in `android_rvas.hpp`. Keep names exactly the same, since slots are matched by name in `bind_rvas()`.
-4. Update `luau_vm_offsets.hpp`, `client.hpp` and `fflags.hpp` if the Luau VM or object layouts changed.
-5. Run the offset test and build:
+1. Find the new `libroblox.so` from the Roblox APK or Sober packages and run the offset helper above to translate the existing offsets. Check the reported unresolved entries manually.
+2. Update any remaining RVAs in `android_rvas.hpp`. Keep names exactly the same, since slots are matched by name in `bind_rvas()`.
+3. Update `luau_vm_offsets.hpp`, `client.hpp`, `fflags.hpp` and the hardcoded offsets in `linux_entry.cpp` if the Luau VM, layouts or Vulkan tables changed.
+4. Run the offset test and build:
 
    ```bash
    ./install.sh
    ctest --test-dir build --output-on-failure
    ```
 
-6. Launch with logs enabled and check that the build ID, RVA binding count and offset check all look correct before testing scripts.
+5. Launch with logs enabled and check that the build ID, RVA binding count and offset check all look correct before testing scripts.
 
 The offset sanity test only checks basic table structure: duplicate names, suspicious RVAs and too many unset entries. It cannot verify that an RVA points at the right function. That part still needs a live test or a disassembler.
