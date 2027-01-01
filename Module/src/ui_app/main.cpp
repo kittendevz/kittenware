@@ -949,7 +949,9 @@ int Run(int argc, char** argv)
         socketPath = dir + "/ui.sock";
 
     const std::string lockPath = dir + "/ui-app.lock";
-    const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (lockFd >= 0)
+        ::fchmod(lockFd, 0600);
     if (lockFd >= 0 && ::flock(lockFd, LOCK_EX | LOCK_NB) != 0)
     {
         std::fprintf(stderr, "[kittenware] already running\n");

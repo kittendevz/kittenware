@@ -18,7 +18,7 @@ bool make_dirs(const std::string& path)
         cur.push_back(path[i]);
         if ((path[i] == '/' && i != 0) || i + 1 == path.size())
         {
-            if (::mkdir(cur.c_str(), 0755) != 0 && errno != EEXIST)
+            if (::mkdir(cur.c_str(), 0700) != 0 && errno != EEXIST)
                 return false;
         }
     }
@@ -46,6 +46,7 @@ const std::string& data_dir()
             base.pop_back();
         std::string d = base + "/kittenware";
         make_dirs(d);
+        ::chmod(d.c_str(), 0700);
         return d;
     }();
     return dir;

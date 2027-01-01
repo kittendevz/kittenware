@@ -73,7 +73,7 @@ std::atomic<uint8_t>& LevelStorage()
 int OpenLog(const std::string& path, bool truncate)
 {
     const int flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (truncate ? O_TRUNC : 0);
-    return ::open(path.c_str(), flags, 0644);
+    return ::open(path.c_str(), flags, 0600);
 }
 
 LogFileState& GetState()

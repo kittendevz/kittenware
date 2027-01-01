@@ -77,7 +77,7 @@ bool WriteControlFileLocked()
     const std::string path = ::kw::port::data_path("control.json");
     const std::string tempPath = path + ".tmp";
     const std::string dumped = j.dump(2);
-    const int fd = ::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd = ::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0)
         return false;
     size_t offset = 0;

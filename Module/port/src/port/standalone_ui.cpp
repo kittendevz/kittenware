@@ -634,7 +634,7 @@ bool start(std::string* error)
             *error = err;
         return false;
     }
-    ::chmod(path.c_str(), 0666);
+    ::chmod(path.c_str(), 0600);
     const int flags = ::fcntl(fd, F_GETFL, 0);
     if (flags >= 0)
         ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
