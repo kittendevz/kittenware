@@ -21,7 +21,7 @@ if(KITTENWARE_VERSION STREQUAL "" OR KITTENWARE_VERSION STREQUAL "v1.0.0 [Sober]
       set(_kw_branch "${_kw_git_branch}")
     endif()
   endif()
-  set(KITTENWARE_VERSION "v1.0.0 [${_kw_branch}]" CACHE STRING "kittenware version string" FORCE)
+  set(KITTENWARE_VERSION "v1.0.1 [${_kw_branch}]" CACHE STRING "kittenware version string" FORCE)
 endif()
 
 if(NOT CMAKE_BUILD_TYPE)
