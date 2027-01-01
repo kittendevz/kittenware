@@ -42,3 +42,5 @@ jobs:
           ./build/kittenware-mcp --help >/dev/null
           ctest --test-dir build --output-on-failure
           python3 tests/mcp_smoke.py
+          python3 tests/mcp_control_test.py
+          ./tests/install_smoke.sh
