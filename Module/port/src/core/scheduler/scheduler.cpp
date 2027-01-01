@@ -1125,7 +1125,7 @@ static bool InitializeGame()
         {
             Shared::JobStepLocked = true;
             snprintf(Message, sizeof(Message),
-                     "Initialization fault (signal %d) during %s (%d/%d) — locking step hook to stop retries",
+                     "Initialization fault (signal %d) during %s (%d/%d) - locking step hook to stop retries",
                      ::kw::port::seh_last_signal(), InitializationPhase, g_InitExceptionCount, kMaxInitExceptions);
         }
         else
