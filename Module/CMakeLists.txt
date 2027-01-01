@@ -49,6 +49,7 @@ set(PORT_SRC ${CMAKE_CURRENT_SOURCE_DIR}/port/src)
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton/imgui)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
+pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
 find_package(Threads REQUIRED)
@@ -72,7 +73,7 @@ add_executable(kittenware_mcp
 target_include_directories(kittenware_mcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton)
 target_compile_definitions(kittenware_mcp PRIVATE KITTENWARE_VERSION="${KITTENWARE_VERSION}")
 target_compile_options(kittenware_mcp PRIVATE -fvisibility=hidden -Wall -Wextra)
-target_link_libraries(kittenware_mcp PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(kittenware_mcp PRIVATE Threads::Threads PkgConfig::DBUS PkgConfig::ZLIB ${CMAKE_DL_LIBS})
 set_target_properties(kittenware_mcp PROPERTIES
   OUTPUT_NAME kittenware-mcp
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}

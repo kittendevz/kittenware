@@ -124,7 +124,7 @@ gcc -O2 Injector/fd_launch.c -o fd_launch
 - `get_status`, `ping` (проверка зарегистрированного экземпляра и сервера управления)
 - `read_logs` (последние строки `Logs.log`)
 - `execute_script` (исходный код передаётся через `script`, либо файл через `name`; параметр `capture_result` ждёт результат выполнения и добавляет новые строки лога)
-- `screenshot` (снимок активного окна, текущего экрана или всего рабочего стола через KDE Spectacle; сохраняется в `Workspace/screenshots`)
+- `screenshot` (по умолчанию снимает окно Sober через KWin, даже если оно не в фокусе; режимы `active`, `screen` и `full` используют KDE Spectacle; сохраняется в `Workspace/screenshots`)
 - `list_tabs` (читает `settings/tabs.json`)
 
 Если вы не пользуетесь MCP-клиентами, это можно полностью игнорировать. Для подключения укажите клиенту установленный бинарник:
@@ -149,6 +149,7 @@ gcc -O2 Injector/fd_launch.c -o fd_launch
 - `SDL3` (`sdl3` в Arch, `libsdl3-dev` в новых Debian/Ubuntu)
 - `libcurl` (`libcurl4-openssl-dev` в Debian, `curl` в Arch)
 - `libzstd` (`libzstd-dev` в Debian, `zstd` в Arch)
+- `zlib` (`zlib1g-dev` в Debian, `zlib` в Arch)
 
 SDL3 нужен только приложению `kittenware-ui`. Сам модуль не зависит от SDL3. Среда Flatpak для Sober (`org.gnome.Platform//51`) уже содержит `libwayland-client.so.0`.
 
