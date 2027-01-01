@@ -1,0 +1,163 @@
+<p align="center"><img src="assets/kittenware-long.png" width="640" alt="kittenware"></p>
+
+<p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></p>
+
+# kittenware
+
+kittenware 是一个通过 Sober 在 Linux 上运行 Roblox Android 的 Roblox 执行器。脚本执行和游戏侧 Hook 都在注入模块里运行，编辑器和菜单则放在独立的桌面程序 `kittenware-ui` 中。底层本质上是一堆 Hook，想方设法让 Roblox 引擎做一些它原本没打算做的事。
+
+> [!NOTE]
+> kittenware 还内置了一个 MCP 服务器 `kittenware-mcp`。MCP 支持在 Roblox 执行器里还算比较新，也不常见，所以这算是一个小实验。它可以让 AI 客户端列出和编辑脚本、查看保存的标签页，并通过本地控制服务器在当前运行实例里执行脚本。如果你只想正常使用执行器，完全可以忽略它。
+
+界面快速预览：
+
+<p align="center"><img src="assets/preview.png" width="820" alt="kittenware UI"></p>
+
+## 当前目标版本
+
+- Roblox Android `2.750.0.2046` (x86_64)
+- `libroblox.so` build ID `13370089`
+- Sober (`org.vinegarhq.Sober`)
+
+> [!TIP]
+> **Android 版 Roblox 没有 Hyperion**，这也是为什么这套方案能在 Sober 下跑通的重要原因之一。
+
+当前构建绑定在这个 Roblox 版本上。以后**很可能**会继续适配新版本，不过你也可以随时自己 fork 一份然后手动更新。如果 Roblox 改了一个偏移量就导致所有东西都炸了，那只能说是 Roblox 又在做 Roblox 的事情了。
+
+使用前的几点说明：
+
+- 测试时 sUNC 结果为 83/86 (96%)。缺少的 3 项和 `getscriptbytecode` 有关：它返回的是当前 Roblox 的 v14 字节码，而 sUNC 验证器会把它当成伪造的，所以 `decompile` 和基础 `loadstring` 无法通过验证。这些功能本身在本地是正常工作的，只是验证器对字节码版本有点意见。
+
+## kittenware 的工作原理
+
+启动流程大致是这样的：
+
+1. `kittenware` 启动器，或者仓库里的 `sober-launch.sh`，会先启动独立的 `kittenware-ui` 程序，然后通过 `LD_PRELOAD=/var/data/sober/libroblox_module.so` 启动 Sober。预加载会在 Roblox 启动前把我们的共享库加载进 Sober 进程。
+2. 模块会等待 `libroblox.so`，检查它的 build ID，然后为这个 Roblox 版本绑定偏移槽位。如果 build ID 不匹配，模块会记录不匹配信息并直接停止，不会硬着头皮启动执行器。没必要假装它能跑。
+3. Roblox 准备好以后，模块会 Hook 任务调度器，创建一个用于执行脚本的 Lua 线程，并搭建自定义的 Luau 环境。`loadstring`、`getgenv`、`fireclickdetector`、`Drawing.new` 以及其他 sUNC API 都来自这个环境。
+4. 当你在编辑器里点击 Execute 时，脚本会通过本地 UI socket 从界面发送到模块。模块会编译脚本并把它排进执行线程，然后在游戏里运行，前提是游戏配合。
+5. 模块还会启动一个本地回环控制服务器，连接信息写在 `control.json` 里。`kittenware-mcp` 就是通过它来让 AI 客户端执行脚本的。
+6. `decompile()` 和 saveinstance 会使用本地按需启动的 Tovek 反编译器服务器。Tovek 会在构建过程中下载，并安装到模块旁边。
+
+脚本编辑器本身并不绑定某个特定实例。因为目前只支持一个运行中的实例，点击 Execute 就是直接把脚本排进本地模块。
+
+## 安装
+
+### 预构建版本
+
+如果你不想自己构建，可以去 GitHub Releases 页面下载最新的 `kittenware-vX-linux-x86_64.tar.gz`，解压后运行：
+
+```bash
+./install.sh
+```
+
+发布包已经包含模块、UI 程序、MCP 桥接、反编译器和许可证文件，所以安装脚本只负责把它们复制到对应位置，并添加启动器、桌面入口和图标。安装完成后，用 `kittenware` 命令或桌面入口启动即可。
+
+### 从源码安装
+
+安装脚本会构建所有内容，包括构建时下载的 Tovek 反编译器，然后把模块、UI 程序、MCP 桥接、启动器、桌面入口和图标复制到对应位置。
+
+```bash
+./install.sh
+```
+
+如果你已经构建过，只想安装当前 `build/` 里的产物：
+
+```bash
+./install.sh --no-build
+```
+
+以后想卸载的话：
+
+```bash
+./uninstall.sh          # 删除程序和桌面入口，保留你的数据
+./uninstall.sh --purge  # 同时删除 ~/.var/app/org.vinegarhq.Sober/data/kittenware
+```
+
+## 启动
+
+安装完成后，可以直接运行：
+
+```bash
+kittenware
+```
+
+也可以点击桌面上的 **kittenware** 图标。如果你直接在仓库里运行，`./sober-launch.sh` 效果一样。
+
+**OPTIONS** 菜单里有功能开关、Open logs、Copy diagnostics 和更新检查。更新检查只会告诉你有没有新版本，并提供 Open releases 按钮，不会自动下载或安装任何东西。
+
+你也可以直接通过 Flatpak 启动并预加载模块：
+
+```bash
+flatpak run --env=LD_PRELOAD=/var/data/sober/libroblox_module.so org.vinegarhq.Sober
+```
+
+如果确实需要，`Injector/fd_launch.c` 里还有一个很小的备用启动器：
+
+```bash
+gcc -O2 Injector/fd_launch.c -o fd_launch
+```
+
+## 文件位置
+
+所有持久化数据都存放在 `~/.var/app/org.vinegarhq.Sober/data/kittenware/` 下面：
+
+- `Scripts/`：右侧面板显示的脚本
+- `Workspace/`：工作区和反编译输出
+- `autoexec/`：自动执行的脚本
+- `settings/`：保存的标签页 (`tabs.json`)、saveinstance 设置和功能开关
+- `control.json`：当前运行实例的控制连接信息
+
+编辑时，标签页和内容会自动保存到 `settings/tabs.json`，下次打开界面时恢复。如果你删除 `settings/`，执行器就会忘掉所有东西，包括你的标签页。后果自负。
+
+## MCP 桥接
+
+kittenware 自带 MCP 服务器 `kittenware-mcp`。大多数执行器只负责运行脚本，自动化都交给外部工具，所以在这个领域里内置 MCP 还算是比较新的做法。
+
+它是一个很小的 stdio 服务器，可以让 AI 客户端读取和管理 `Scripts/` 里的文件、查看已保存的标签页，并在运行中的实例里执行脚本。它通过 `control.json` 里的 token 访问本地回环控制服务器，除非你的 MCP 客户端主动启动它，否则它什么也不会做。
+
+目前提供的工具：
+
+- `list_scripts`、`read_script`、`write_script`、`create_script`、`delete_script`
+- `execute_script`：通过 `script` 传源码，或者通过 `name` 指定脚本文件
+- `list_tabs`：读取 `settings/tabs.json`
+
+如果你不用 MCP 客户端，完全可以忽略这部分。要连接的话，把客户端指向安装好的程序即可：
+
+```json
+{
+  "mcpServers": {
+    "kittenware": {
+      "command": "/home/<your-user>/.var/app/org.vinegarhq.Sober/data/sober/kittenware-mcp"
+    }
+  }
+}
+```
+
+## 从源码构建
+
+需要 Linux x86_64 和以下依赖：
+
+- `cmake`、支持 C++20 的 `gcc`/`g++`、`pkg-config`
+- `dbus-1`：Debian 上是 `libdbus-1-dev`，Arch 上是 `dbus`
+- `wayland-client`：Debian 上是 `libwayland-dev`，Arch 上是 `wayland`
+- `SDL3`：Arch 上是 `sdl3`，较新的 Debian/Ubuntu 上是 `libsdl3-dev`
+- `libcurl`：Debian 上是 `libcurl4-openssl-dev`，Arch 上是 `curl`
+- `libzstd`：Debian 上是 `libzstd-dev`，Arch 上是 `zstd`
+
+只有 `kittenware-ui` 会链接 SDL3，模块本身不依赖 SDL3。Sober 使用的 Flatpak 运行环境 (`org.gnome.Platform//51`) 已经提供了 `libwayland-client.so.0`。
+
+也可以手动构建：
+
+```bash
+cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+```
+
+构建过程还会下载 `decompile()` 使用的 Tovek 反编译器，它的许可证会一起安装到程序旁边。
+
+更新 Roblox 版本时涉及哪些文件和检查项，可以查看 [docs/OFFSETS.md](docs/OFFSETS.md)。
+
+## 许可证
+
+kittenware 使用 MIT 许可证发布，完整内容见 [LICENSE](LICENSE)。你想怎么用都可以，保留许可证文本就行。第三方组件及其许可证列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 里。

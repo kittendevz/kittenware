@@ -1,5 +1,7 @@
 <p align="center"><img src="assets/kittenware-long.png" width="640" alt="kittenware"></p>
 
+<p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></p>
+
 # kittenware
 
 kittenware is a Roblox executor for Roblox Android on Linux through Sober. Execution and the game-side hooks run inside an injected module, while the editor and menu live in their own desktop app called `kittenware-ui`. Under the hood it is a pile of hooks built to troll the Roblox engine into doing things it was not planning to do.
