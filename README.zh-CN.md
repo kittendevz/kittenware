@@ -124,8 +124,16 @@ kittenware 自带 MCP 服务器 `kittenware-mcp`。大多数执行器只负责�
 - `get_status`、`ping`：检查已注册实例和控制服务器状态
 - `read_logs`：查看 `Logs.log` 的最新内容
 - `execute_script`：通过 `script` 传源码，或者通过 `name` 指定脚本文件；设置 `capture_result` 可等待执行结果并附带新的日志行
-- `screenshot`：默认通过 KWin 截取 Sober 窗口，即使它没有获得焦点；`active`、`screen` 或 `full` 范围使用 KDE Spectacle；保存到 `Workspace/screenshots`
+- `screenshot`：默认截取 Sober 窗口，即使它没有获得焦点；也支持 `active`、`screen` 和 `full`；保存到 `Workspace/screenshots`
 - `list_tabs`：读取 `settings/tabs.json`
+
+截图功能会使用当前桌面的合成器：
+
+- KDE Plasma：使用 KWin，无需额外工具
+- Hyprland：需要 `hyprctl` 和 `grim`
+- Sway/wlroots：需要 `swaymsg` 和 `grim`
+- X11：内置支持
+- GNOME：可以通过 GNOME Shell 截取 `active`、`screen` 和 `full`，但 GNOME 不允许截取未获得焦点的 Sober 窗口
 
 如果你不用 MCP 客户端，完全可以忽略这部分。要连接的话，把客户端指向安装好的程序即可：
 
@@ -150,6 +158,7 @@ kittenware 自带 MCP 服务器 `kittenware-mcp`。大多数执行器只负责�
 - `libcurl`：Debian 上是 `libcurl4-openssl-dev`，Arch 上是 `curl`
 - `libzstd`：Debian 上是 `libzstd-dev`，Arch 上是 `zstd`
 - `zlib`：Debian 上是 `zlib1g-dev`，Arch 上是 `zlib`
+- `libx11` 头文件（Debian 上是 `libx11-dev`，Arch 上是 `libx11`；运行时通过 `dlopen` 加载，不会直接链接）
 
 只有 `kittenware-ui` 会链接 SDL3，模块本身不依赖 SDL3。Sober 使用的 Flatpak 运行环境 (`org.gnome.Platform//51`) 已经提供了 `libwayland-client.so.0`。
 

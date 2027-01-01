@@ -50,6 +50,7 @@ set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton/imgui)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
 pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
+pkg_check_modules(X11_HEADERS REQUIRED IMPORTED_TARGET x11)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
 find_package(Threads REQUIRED)
@@ -69,8 +70,13 @@ set_target_properties(kittenware_ui PROPERTIES
 
 add_executable(kittenware_mcp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp_app/main.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp_app/screenshot.cpp
 )
-target_include_directories(kittenware_mcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton)
+target_include_directories(kittenware_mcp PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp_app
+  ${X11_HEADERS_INCLUDE_DIRS}
+)
 target_compile_definitions(kittenware_mcp PRIVATE KITTENWARE_VERSION="${KITTENWARE_VERSION}")
 target_compile_options(kittenware_mcp PRIVATE -fvisibility=hidden -Wall -Wextra)
 target_link_libraries(kittenware_mcp PRIVATE Threads::Threads PkgConfig::DBUS PkgConfig::ZLIB ${CMAKE_DL_LIBS})

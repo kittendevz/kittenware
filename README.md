@@ -124,8 +124,16 @@ It currently exposes these tools:
 - `get_status`, `ping` (check the registered instance and control server)
 - `read_logs` (tail `Logs.log`)
 - `execute_script` (pass source with `script` or a file with `name`; set `capture_result` to wait for the result and include new log lines)
-- `screenshot` (capture the Sober window by default via KWin, even when it is not focused; `active`, `screen` or `full` scopes use KDE Spectacle; saved under `Workspace/screenshots`)
+- `screenshot` (capture the Sober window by default, even when it is not focused; `active`, `screen` and `full` are also available; saved under `Workspace/screenshots`)
 - `list_tabs` (reads from `settings/tabs.json`)
+
+Screenshot capture uses your desktop's own compositor:
+
+- KDE Plasma: KWin, no extra tools needed
+- Hyprland: `hyprctl` and `grim`
+- Sway/wlroots: `swaymsg` and `grim`
+- X11: built in
+- GNOME: `active`, `screen` and `full` work through GNOME Shell, but GNOME does not allow capturing an unfocused Sober window
 
 If you do not use MCP clients, you can ignore this completely. To connect one, point it at the installed binary:
 
@@ -150,6 +158,7 @@ You need Linux x86_64 and these dependencies:
 - `libcurl` (`libcurl4-openssl-dev` on Debian, `curl` on Arch)
 - `libzstd` (`libzstd-dev` on Debian, `zstd` on Arch)
 - `zlib` (`zlib1g-dev` on Debian, `zlib` on Arch)
+- `libx11` headers (`libx11-dev` on Debian, `libx11` on Arch; loaded at runtime with `dlopen`, not linked)
 
 SDL3 is only linked by the `kittenware-ui` app. The module itself does not link SDL3. Sober's Flatpak runtime (`org.gnome.Platform//51`) provides `libwayland-client.so.0`.
 

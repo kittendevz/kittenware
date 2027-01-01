@@ -23,7 +23,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -S --noconfirm --needed \
-            base-devel cmake pkgconf dbus wayland sdl3 curl zstd github-cli
+            base-devel cmake pkgconf dbus wayland sdl3 curl zstd zlib libx11 github-cli
       - name: Build
         run: |
           TAG="${GITHUB_REF_NAME}"

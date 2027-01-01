@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -S --noconfirm --needed \
-            base-devel cmake pkgconf dbus wayland sdl3 curl zstd python
+            base-devel cmake pkgconf dbus wayland sdl3 curl zstd zlib libx11 python
       - name: Configure
         run: |
           git config --global --add safe.directory "${GITHUB_WORKSPACE}"
@@ -43,4 +43,5 @@ jobs:
           ctest --test-dir build --output-on-failure
           python3 tests/mcp_smoke.py
           python3 tests/mcp_control_test.py
+          python3 tests/mcp_screenshot_test.py
           ./tests/install_smoke.sh
