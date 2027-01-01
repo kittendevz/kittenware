@@ -31,6 +31,8 @@ inline constexpr int kRequestTimeoutMs = 180000;
 
 std::wstring DecompilerPath();
 
+void GuardExistingServers();
+
 bool LaunchServer(std::wstring& error);
 
 std::string Request(const std::string& bytecode, const std::string& scriptName, int& status,
