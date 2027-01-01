@@ -38,7 +38,7 @@ python3 -m kittenware_offsets diff old-libroblox.so new-libroblox.so --repo .
 python3 -m kittenware_offsets diff old-libroblox.so new-libroblox.so --repo . --write
 ```
 
-The helper updates matched values in `android_rvas.hpp`, `luau_vm_offsets.hpp`, and the `verified` namespace in `linux_offsets.hpp`, plus the build ID and SHA-256. It does not update layout offsets, bytecode/type versions, or the hardcoded Vulkan hook and table offsets in `Module/src/platform/linux_entry.cpp`. Always review unresolved entries, run the tests, and do a live check before releasing.
+The helper updates matched values in `android_rvas.hpp`, `luau_vm_offsets.hpp`, and the `verified` namespace in `linux_offsets.hpp`, plus the build ID and SHA-256. It first uses exact masked instruction patterns, then a fuzzy instruction-similarity fallback for functions whose code changed. Fuzzy results are marked separately in the report; use `--show-fuzzy` to review them. It does not update layout offsets, bytecode/type versions, or the hardcoded Vulkan hook and table offsets in `Module/src/platform/linux_entry.cpp`. Always review unresolved and fuzzy entries, run the tests, and do a live check before releasing.
 
 ## Updating for a new Roblox build
 
