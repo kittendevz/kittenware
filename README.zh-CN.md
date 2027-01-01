@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/kittenware-long.png" width="640" alt="kittenware"></p>
 
-<p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.ru-RU.md">Русский</a></p>
 
 # kittenware
 
