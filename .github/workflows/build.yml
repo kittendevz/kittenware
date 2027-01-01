@@ -17,6 +17,12 @@ jobs:
           pacman -S --noconfirm --needed \
             base-devel cmake pkgconf dbus wayland sdl3 curl zstd
       - name: Configure
-        run: cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release
+        run: |
+          LABEL="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          if [[ "$LABEL" != "main" && "$LABEL" != "dev" ]]; then
+            LABEL="dev"
+          fi
+          cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release \
+            -DKITTENWARE_VERSION="v1.0.0 [${LABEL}]"
       - name: Build
         run: cmake --build build -j"$(nproc)"

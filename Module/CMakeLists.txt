@@ -6,7 +6,23 @@ project(kittenware_core LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-set(KITTENWARE_VERSION "v1.0.0 [Sober]" CACHE STRING "kittenware version string")
+set(KITTENWARE_VERSION "" CACHE STRING "kittenware version string")
+if(KITTENWARE_VERSION STREQUAL "" OR KITTENWARE_VERSION STREQUAL "v1.0.0 [Sober]")
+  set(_kw_branch "dev")
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --abbrev-ref HEAD
+      OUTPUT_VARIABLE _kw_git_branch
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(_kw_git_branch STREQUAL "main" OR _kw_git_branch STREQUAL "dev")
+      set(_kw_branch "${_kw_git_branch}")
+    endif()
+  endif()
+  set(KITTENWARE_VERSION "v1.0.0 [${_kw_branch}]" CACHE STRING "kittenware version string" FORCE)
+endif()
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)

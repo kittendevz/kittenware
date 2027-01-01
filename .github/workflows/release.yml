@@ -24,7 +24,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release \
-            -DKITTENWARE_VERSION="${TAG} [Sober]"
+            -DKITTENWARE_VERSION="${TAG} [main]"
           cmake --build build -j"$(nproc)"
       - name: Package
         run: |
