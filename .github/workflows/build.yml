@@ -12,6 +12,8 @@ jobs:
       - name: Bootstrap container
         run: pacman -Syu --noconfirm --needed git nodejs
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install dependencies
         run: |
           pacman -S --noconfirm --needed \
@@ -22,7 +24,14 @@ jobs:
           if [[ "$LABEL" != "main" && "$LABEL" != "dev" ]]; then
             LABEL="dev"
           fi
+          VERSION="$(git describe --tags --always --dirty)"
           cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release \
-            -DKITTENWARE_VERSION="v1.0.0 [${LABEL}]"
+            -DKITTENWARE_VERSION="${VERSION} [${LABEL}]"
       - name: Build
         run: cmake --build build -j"$(nproc)"
+      - name: Smoke test
+        run: |
+          ./build/kittenware-ui --version
+          ./build/kittenware-ui --help >/dev/null
+          ./build/kittenware-mcp --version
+          ./build/kittenware-mcp --help >/dev/null

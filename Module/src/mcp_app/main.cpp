@@ -26,8 +26,12 @@ using json = nlohmann::json;
 
 namespace
 {
+#ifndef KITTENWARE_VERSION
+#define KITTENWARE_VERSION "dev"
+#endif
+
 constexpr const char* kServerName = "kittenware-mcp";
-constexpr const char* kServerVersion = "1.0.0";
+constexpr const char* kServerVersion = KITTENWARE_VERSION;
 constexpr const char* kProtocolVersion = "2024-11-05";
 constexpr size_t kTokenLength = 32;
 constexpr uint32_t kRequestMagic = 0x50445831u;
@@ -587,8 +591,20 @@ void SendError(const json& id, int code, const std::string& message)
 
 int main(int argc, char** argv)
 {
-    (void)argc;
-    (void)argv;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (!std::strcmp(argv[i], "--version") || !std::strcmp(argv[i], "-v"))
+        {
+            std::printf("kittenware-mcp %s\n", kServerVersion);
+            return 0;
+        }
+        if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h"))
+        {
+            std::printf("Usage: kittenware-mcp\n");
+            std::printf("Stdio MCP server for the kittenware executor. Normally launched by an MCP client.\n");
+            return 0;
+        }
+    }
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
 

@@ -927,6 +927,17 @@ int Run(int argc, char** argv)
     bool hidden = false;
     for (int i = 1; i < argc; ++i)
     {
+        if (!std::strcmp(argv[i], "--version") || !std::strcmp(argv[i], "-v"))
+        {
+            std::printf("kittenware-ui %s\n", KITTENWARE_VERSION);
+            return 0;
+        }
+        if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h"))
+        {
+            std::printf("Usage: kittenware-ui [--hidden] [--socket PATH]\n");
+            std::printf("Standalone UI process for the kittenware executor.\n");
+            return 0;
+        }
         if (!std::strcmp(argv[i], "--hidden"))
             hidden = true;
         else if (!std::strcmp(argv[i], "--socket") && i + 1 < argc)

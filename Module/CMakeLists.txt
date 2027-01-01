@@ -68,6 +68,7 @@ add_executable(kittenware_mcp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp_app/main.cpp
 )
 target_include_directories(kittenware_mcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton)
+target_compile_definitions(kittenware_mcp PRIVATE KITTENWARE_VERSION="${KITTENWARE_VERSION}")
 target_compile_options(kittenware_mcp PRIVATE -fvisibility=hidden -Wall -Wextra)
 target_link_libraries(kittenware_mcp PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 set_target_properties(kittenware_mcp PROPERTIES
