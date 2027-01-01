@@ -4,6 +4,9 @@
 
 kittenware is a Roblox executor for Roblox Android on Linux through Sober. Execution and the game-side hooks run inside an injected module, while the editor and menu live in their own desktop app called `kittenware-ui`. Under the hood it is a pile of hooks built to troll the Roblox engine into doing things it was not planning to do.
 
+> [!NOTE]
+> kittenware also includes a built-in MCP server, `kittenware-mcp`. MCP support is still pretty new and uncommon in Roblox executors, so this is a bit of an experiment. It lets AI clients list and edit scripts, inspect saved tabs, and execute scripts in the running instance through the local control server. You can ignore it completely if you just want to use the executor normally.
+
 A quick look at the UI:
 
 <p align="center"><img src="assets/preview.png" width="820" alt="kittenware UI"></p>
@@ -107,7 +110,17 @@ Tabs and their contents are saved in `settings/tabs.json` when you edit them and
 
 ## MCP bridge
 
-`kittenware-mcp` is a small stdio MCP server that lets an AI client work with a running executor instance. After installing, it's at `~/.var/app/org.vinegarhq.Sober/data/sober/kittenware-mcp`. Point your MCP client at it like this:
+kittenware ships with its own MCP server, `kittenware-mcp`. Most executors only run scripts and leave automation to external tools, so having MCP built in is relatively new for this space.
+
+It is a small stdio server that lets an AI client read and manage files in `Scripts/`, look through saved tabs, and execute scripts in the running instance. It talks to the module through the local loopback control server using the token in `control.json` and does nothing unless your MCP client starts it.
+
+It currently exposes these tools:
+
+- `list_scripts`, `read_script`, `write_script`, `create_script`, `delete_script`
+- `execute_script` (pass source with `script` or a file with `name`)
+- `list_tabs` (reads from `settings/tabs.json`)
+
+If you do not use MCP clients, you can ignore this completely. To connect one, point it at the installed binary:
 
 ```json
 {
@@ -118,14 +131,6 @@ Tabs and their contents are saved in `settings/tabs.json` when you edit them and
   }
 }
 ```
-
-It currently exposes these tools:
-
-- `list_scripts`, `read_script`, `write_script`, `create_script`, `delete_script`
-- `execute_script` (pass source with `script` or a file with `name`)
-- `list_tabs` (reads from `settings/tabs.json`)
-
-The bridge talks to the running instance over its local control socket using the token in `control.json`. File access is limited to `Scripts/`, but it can execute code in the game, so treat MCP access the same as local code execution.
 
 ## Building from source
 
