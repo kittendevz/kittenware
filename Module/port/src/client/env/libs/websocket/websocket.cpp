@@ -373,8 +373,8 @@ bool ConnectBlocking(const address& initialTarget, std::shared_ptr<connection>& 
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &redirect);
         if (target.secure)
         {
-            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
         }
 
         const CURLcode rc = curl_easy_perform(curl);

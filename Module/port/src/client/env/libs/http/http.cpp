@@ -267,8 +267,8 @@ kw::env::http_result_t kw::env::c_http::do_request(request_method_t method,
         curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
         curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, 30000L);
         curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 0L); 
-        curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 0L);
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &CurlBody);
         curl_easy_setopt(h, CURLOPT_WRITEDATA, &respBody);
         curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &CurlHeader);
