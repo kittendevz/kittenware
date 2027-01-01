@@ -38,13 +38,13 @@ python3 -m kittenware_offsets diff old-libroblox.so new-libroblox.so --repo .
 python3 -m kittenware_offsets diff old-libroblox.so new-libroblox.so --repo . --write
 ```
 
-The helper updates matched values in `android_rvas.hpp`, `luau_vm_offsets.hpp`, and the `verified` namespace in `linux_offsets.hpp`, plus the build ID and SHA-256. It first uses exact masked instruction patterns, then a fuzzy instruction-similarity fallback for functions whose code changed. Fuzzy results are marked separately in the report; use `--show-fuzzy` to review them. It does not update layout offsets, bytecode/type versions, or the hardcoded Vulkan hook and table offsets in `Module/src/platform/linux_entry.cpp`. Always review unresolved and fuzzy entries, run the tests, and do a live check before releasing.
+The helper updates matched values in `android_rvas.hpp`, `luau_vm_offsets.hpp`, and the `verified` namespace in `linux_offsets.hpp`, plus the build ID and SHA-256. It also updates hardcoded `base + 0x...` offsets and Vulkan table sizes in `Module/src/platform/linux_entry.cpp`. It uses exact masked instruction patterns first, then a fuzzy instruction-similarity fallback for changed functions, and follows GOT/relocation/vtable references for data addresses. Fuzzy results are marked separately in the report; use `--show-fuzzy` to review them. Layout offsets and bytecode/type versions still need manual review. Always review unresolved and fuzzy entries, run the tests, and do a live check before releasing.
 
 ## Updating for a new Roblox build
 
 1. Find the new `libroblox.so` from the Roblox APK or Sober packages and run the offset helper above to translate the existing offsets. Check the reported unresolved entries manually.
 2. Update any remaining RVAs in `android_rvas.hpp`. Keep names exactly the same, since slots are matched by name in `bind_rvas()`.
-3. Update `luau_vm_offsets.hpp`, `client.hpp`, `fflags.hpp` and the hardcoded offsets in `linux_entry.cpp` if the Luau VM, layouts or Vulkan tables changed.
+3. Update `luau_vm_offsets.hpp`, `client.hpp` and `fflags.hpp` if the Luau VM or layouts changed, and check any unresolved offsets in `linux_entry.cpp`.
 4. Run the offset test and build:
 
    ```bash
