@@ -10,9 +10,11 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <mutex>
 #include <netinet/in.h>
 #include <random>
@@ -31,6 +33,7 @@ constexpr uint32_t kRequestMagic = 0x50445831u;
 constexpr uint32_t kResponseMagic = 0x50445832u;
 constexpr uint32_t kCommandExecute = 1u;
 constexpr uint32_t kCommandPing = 2u;
+constexpr uint32_t kCommandExecuteTracked = 3u;
 constexpr uint32_t kMaxScriptBytes = 8u * 1024u * 1024u;
 constexpr uint32_t kMaxMessageBytes = 64u * 1024u;
 
@@ -223,6 +226,52 @@ void HandleClient(int fd, const std::string& expectedToken)
     {
         status = 0;
         message = "pong";
+    }
+    else if (command == kCommandExecuteTracked)
+    {
+        if (scriptLength == 0 || scriptLength > kMaxScriptBytes)
+        {
+            message = "Invalid script size";
+        }
+        else
+        {
+            std::string script(scriptLength, '\0');
+            if (!ReadExact(fd, script.data(), script.size()))
+                return;
+            struct TrackedState
+            {
+                std::mutex mutex;
+                std::condition_variable cv;
+                bool done = false;
+                Execution::Result result;
+            };
+            auto state = std::make_shared<TrackedState>();
+            task_scheduler::RequestExecutionTracked(
+                std::move(script),
+                [state](const Execution::Result& result)
+                {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->result = result;
+                    state->done = true;
+                    state->cv.notify_all();
+                });
+            std::unique_lock<std::mutex> lock(state->mutex);
+            if (!state->cv.wait_for(lock, std::chrono::seconds(8), [&state] { return state->done; }))
+            {
+                status = 1;
+                message = "Timed out waiting for execution result";
+            }
+            else if (state->result.ok())
+            {
+                status = 0;
+                message = "Executed";
+            }
+            else
+            {
+                status = 1;
+                message = state->result.error.empty() ? "Execution failed" : state->result.error;
+            }
+        }
     }
     else
     {

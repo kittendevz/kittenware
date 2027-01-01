@@ -119,7 +119,12 @@ gcc -O2 Injector/fd_launch.c -o fd_launch
 Сейчас он предоставляет такие инструменты:
 
 - `list_scripts`, `read_script`, `write_script`, `create_script`, `delete_script`
-- `execute_script` (исходный код передаётся через `script`, либо файл через `name`)
+- `search_scripts` (поиск текста в `Scripts/`)
+- `rename_script` (переименование скрипта с обновлением сохранённых вкладок)
+- `get_status`, `ping` (проверка зарегистрированного экземпляра и сервера управления)
+- `read_logs` (последние строки `Logs.log`)
+- `execute_script` (исходный код передаётся через `script`, либо файл через `name`; параметр `capture_result` ждёт результат выполнения и добавляет новые строки лога)
+- `screenshot` (снимок активного окна, текущего экрана или всего рабочего стола через KDE Spectacle; сохраняется в `Workspace/screenshots`)
 - `list_tabs` (читает `settings/tabs.json`)
 
 Если вы не пользуетесь MCP-клиентами, это можно полностью игнорировать. Для подключения укажите клиенту установленный бинарник:

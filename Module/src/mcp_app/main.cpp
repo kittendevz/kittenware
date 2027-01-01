@@ -18,6 +18,9 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
+#include <ctime>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -37,6 +40,8 @@ constexpr size_t kTokenLength = 32;
 constexpr uint32_t kRequestMagic = 0x50445831u;
 constexpr uint32_t kResponseMagic = 0x50445832u;
 constexpr uint32_t kCommandExecute = 1u;
+constexpr uint32_t kCommandPing = 2u;
+constexpr uint32_t kCommandExecuteTracked = 3u;
 constexpr size_t kMaxPayloadBytes = 8 * 1024 * 1024;
 constexpr uint32_t kMaxMessageBytes = 64 * 1024;
 
@@ -68,6 +73,59 @@ fs::path SettingsDir()
 fs::path ControlFile()
 {
     return fs::path(DataDir()) / "control.json";
+}
+
+fs::path WorkspaceDir()
+{
+    return fs::path(DataDir()) / "Workspace";
+}
+
+fs::path LogPath()
+{
+    return fs::path(DataDir()) / "Logs.log";
+}
+
+bool RunCommand(const std::vector<std::string>& args, std::string& error)
+{
+    if (args.empty())
+    {
+        error = "empty command";
+        return false;
+    }
+    const pid_t pid = ::fork();
+    if (pid < 0)
+    {
+        error = std::string("fork failed: ") + std::strerror(errno);
+        return false;
+    }
+    if (pid == 0)
+    {
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const auto& arg : args)
+            argv.push_back(const_cast<char*>(arg.c_str()));
+        argv.push_back(nullptr);
+        ::execvp(argv[0], argv.data());
+        ::_exit(127);
+    }
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0)
+    {
+        if (errno != EINTR)
+        {
+            error = std::string("waitpid failed: ") + std::strerror(errno);
+            return false;
+        }
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        return true;
+    if (WIFEXITED(status))
+        error = args[0] + " exited with code " + std::to_string(WEXITSTATUS(status));
+    else if (WIFSIGNALED(status))
+        error = args[0] + " was killed by signal " + std::to_string(WTERMSIG(status));
+    else
+        error = args[0] + " failed";
+    return false;
 }
 
 bool ValidScriptName(const std::string& name)
@@ -226,19 +284,13 @@ bool LoadInstance(InstanceInfo& out)
     }
 }
 
-bool ExecuteOnInstance(const InstanceInfo& inst, const std::string& script, uint64_t requestId, uint32_t& outStatus,
-                       std::string& outMessage)
+bool ControlRequest(const InstanceInfo& inst, uint32_t command, const std::string& payload, uint64_t requestId,
+                    uint32_t& outStatus, std::string& outMessage)
 {
-    if (script.empty())
+    if (payload.size() > kMaxPayloadBytes)
     {
         outStatus = 1;
-        outMessage = "Script is empty";
-        return true;
-    }
-    if (script.size() > kMaxPayloadBytes)
-    {
-        outStatus = 1;
-        outMessage = "Script exceeds 8 MB limit";
+        outMessage = "Payload exceeds 8 MB limit";
         return true;
     }
     const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -269,11 +321,12 @@ bool ExecuteOnInstance(const InstanceInfo& inst, const std::string& script, uint
     header.reserve(kTokenLength + 4 + 4 + 8 + 4);
     header.append(inst.token);
     AppendBE32(header, kRequestMagic);
-    AppendBE32(header, kCommandExecute);
+    AppendBE32(header, command);
     AppendBE64(header, requestId);
-    AppendBE32(header, static_cast<uint32_t>(script.size()));
+    AppendBE32(header, static_cast<uint32_t>(payload.size()));
 
-    if (!SendExact(fd, header.data(), header.size()) || !SendExact(fd, script.data(), script.size()))
+    if (!SendExact(fd, header.data(), header.size()) ||
+        (!payload.empty() && !SendExact(fd, payload.data(), payload.size())))
     {
         outStatus = 1;
         outMessage = std::string("send failed: ") + std::strerror(errno);
@@ -310,6 +363,66 @@ bool ExecuteOnInstance(const InstanceInfo& inst, const std::string& script, uint
         return false;
     }
     return true;
+}
+
+uint64_t NextRequestId()
+{
+    static std::atomic<uint64_t> seq{static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count()) | 1ull};
+    return seq.fetch_add(2, std::memory_order_relaxed);
+}
+
+std::string ReadLogsSince(uintmax_t offset, size_t maxBytes)
+{
+    std::ifstream in(LogPath(), std::ios::binary);
+    if (!in)
+        return {};
+    in.seekg(0, std::ios::end);
+    const auto size = static_cast<uintmax_t>(in.tellg());
+    if (size <= offset)
+        return {};
+    in.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+    const size_t toRead = static_cast<size_t>(std::min<uintmax_t>(size - offset, maxBytes));
+    std::string out(toRead, '\0');
+    in.read(out.data(), static_cast<std::streamsize>(toRead));
+    out.resize(static_cast<size_t>(in.gcount()));
+    return out;
+}
+
+uintmax_t CurrentLogSize()
+{
+    std::error_code ec;
+    const auto size = fs::file_size(LogPath(), ec);
+    return ec ? 0 : static_cast<uintmax_t>(size);
+}
+
+bool RenameTabInSettings(const std::string& oldName, const std::string& newName)
+{
+    const fs::path path = SettingsDir() / "tabs.json";
+    std::string content;
+    if (!ReadWholeFile(path, content))
+        return true;
+    try
+    {
+        json j = json::parse(content);
+        bool changed = false;
+        if (j.is_object() && j.contains("tabs") && j["tabs"].is_array())
+        {
+            for (auto& tab : j["tabs"])
+            {
+                if (tab.is_object() && tab.value("name", std::string{}) == oldName)
+                {
+                    tab["name"] = newName;
+                    changed = true;
+                }
+            }
+        }
+        return !changed || WriteWholeFile(path, j.dump());
+    }
+    catch (...)
+    {
+        return false;
+    }
 }
 
 const char* StatusName(uint32_t status)
@@ -402,9 +515,10 @@ json ToolDefinitions()
         json props = json::object();
         props["script"] = prop("string", "Lua source to execute");
         props["name"] = prop("string", "Script filename from Scripts/ to execute");
+        props["capture_result"] = prop("boolean", "Wait for the execution result and include newly written log lines");
         schema["properties"] = props;
         addTool("execute_script",
-                "Execute Lua source (or a named script file) in the running kittenware instance. Returns execution status.",
+                "Execute Lua source (or a named script file) in the running kittenware instance. Set capture_result to wait for the execution result and capture new log lines.",
                 schema);
     }
     {
@@ -414,6 +528,45 @@ json ToolDefinitions()
         props["include_content"] = prop("boolean", "Include full tab text contents");
         schema["properties"] = props;
         addTool("list_tabs", "List saved editor tabs and the active tab from settings/tabs.json.", schema);
+    }
+    addTool("get_status", "Get the registered instance details and whether the control server is reachable.", noArgs());
+    addTool("ping", "Ping the running kittenware instance's control server.", noArgs());
+    {
+        json schema = json::object();
+        schema["type"] = "object";
+        json props = json::object();
+        props["query"] = prop("string", "Text to search for in Scripts/");
+        props["case_sensitive"] = prop("boolean", "Use case-sensitive matching (default false)");
+        props["max_results"] = prop("integer", "Maximum number of matches to return (default 100)");
+        schema["properties"] = props;
+        schema["required"] = json::array({"query"});
+        addTool("search_scripts", "Search for text across all files in the Scripts directory.", schema);
+    }
+    {
+        json schema = json::object();
+        schema["type"] = "object";
+        json props = json::object();
+        props["name"] = prop("string", "Existing script filename in Scripts/");
+        props["new_name"] = prop("string", "New script filename in Scripts/");
+        schema["properties"] = props;
+        schema["required"] = json::array({"name", "new_name"});
+        addTool("rename_script", "Rename a script file in the Scripts directory and update saved tabs.", schema);
+    }
+    {
+        json schema = json::object();
+        schema["type"] = "object";
+        json props = json::object();
+        props["lines"] = prop("integer", "Number of trailing lines to return (default 100, max 2000)");
+        schema["properties"] = props;
+        addTool("read_logs", "Read the most recent lines from kittenware's Logs.log.", schema);
+    }
+    {
+        json schema = json::object();
+        schema["type"] = "object";
+        json props = json::object();
+        props["scope"] = prop("string", "Capture scope: active (default), screen, or full");
+        schema["properties"] = props;
+        addTool("screenshot", "Take a screenshot using KDE Spectacle and save it under Workspace/screenshots.", schema);
     }
     return tools;
 }
@@ -510,17 +663,20 @@ json CallTool(const std::string& name, const json& args)
                 return MakeErrorResult("Provide either 'script' or 'name'");
             if (source.empty())
                 return MakeErrorResult("Script is empty");
+            if (source.size() > kMaxPayloadBytes)
+                return MakeErrorResult("Script exceeds 8 MB limit");
 
             InstanceInfo inst;
             if (!LoadInstance(inst))
                 return MakeErrorResult("No running kittenware instance found in " + ControlFile().string());
 
-            static std::atomic<uint64_t> seq{static_cast<uint64_t>(
-                std::chrono::steady_clock::now().time_since_epoch().count()) | 1ull};
-            const uint64_t requestId = seq.fetch_add(2, std::memory_order_relaxed);
+            const bool capture = args.value("capture_result", false);
+            const uintmax_t logOffset = capture ? CurrentLogSize() : 0;
+            const uint64_t requestId = NextRequestId();
             uint32_t status = 0;
             std::string message;
-            if (!ExecuteOnInstance(inst, source, requestId, status, message))
+            const uint32_t command = capture ? kCommandExecuteTracked : kCommandExecute;
+            if (!ControlRequest(inst, command, source, requestId, status, message))
                 return MakeErrorResult(message);
             json out = json::object();
             out["ok"] = status == 0 || status == 2;
@@ -529,7 +685,215 @@ json CallTool(const std::string& name, const json& args)
             out["job_id"] = inst.jobId;
             out["status"] = StatusName(status);
             out["message"] = message;
+            if (capture)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                out["captured"] = true;
+                out["logs"] = ReadLogsSince(logOffset, 64 * 1024);
+            }
             return MakeTextResult(out.dump(2), status != 0 && status != 2);
+        }
+        if (name == "get_status")
+        {
+            json out = json::object();
+            out["control_file"] = ControlFile().string();
+            InstanceInfo inst;
+            if (!LoadInstance(inst))
+            {
+                out["running"] = false;
+                out["reachable"] = false;
+                return MakeTextResult(out.dump(2));
+            }
+            out["running"] = true;
+            out["id"] = inst.id;
+            out["pid"] = inst.pid;
+            out["port"] = inst.port;
+            out["version"] = inst.version;
+            out["username"] = inst.username;
+            out["place_id"] = std::to_string(inst.placeId);
+            out["job_id"] = inst.jobId;
+            out["created_ms"] = std::to_string(inst.createdMs);
+            uint32_t status = 0;
+            std::string message;
+            const bool ok = ControlRequest(inst, kCommandPing, "", NextRequestId(), status, message);
+            out["reachable"] = ok && status == 0;
+            out["ping_status"] = ok ? StatusName(status) : "failed";
+            out["ping_message"] = message;
+            return MakeTextResult(out.dump(2));
+        }
+        if (name == "ping")
+        {
+            InstanceInfo inst;
+            if (!LoadInstance(inst))
+                return MakeErrorResult("No running kittenware instance found in " + ControlFile().string());
+            uint32_t status = 0;
+            std::string message;
+            const bool ok = ControlRequest(inst, kCommandPing, "", NextRequestId(), status, message);
+            json out = json::object();
+            out["ok"] = ok && status == 0;
+            out["status"] = ok ? StatusName(status) : "failed";
+            out["message"] = message;
+            out["pid"] = inst.pid;
+            out["place_id"] = std::to_string(inst.placeId);
+            out["job_id"] = inst.jobId;
+            return MakeTextResult(out.dump(2), !(ok && status == 0));
+        }
+        if (name == "search_scripts")
+        {
+            const std::string query = args.value("query", std::string{});
+            if (query.empty())
+                return MakeErrorResult("Missing string argument: query");
+            const bool caseSensitive = args.value("case_sensitive", false);
+            int maxResults = args.value("max_results", 100);
+            maxResults = std::max(1, std::min(maxResults, 500));
+            std::string needle = query;
+            if (!caseSensitive)
+                std::transform(needle.begin(), needle.end(), needle.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+
+            json matches = json::array();
+            bool truncated = false;
+            std::error_code ec;
+            const fs::path dir = ScriptsDir();
+            if (fs::is_directory(dir, ec))
+            {
+                for (const auto& entry : fs::directory_iterator(dir, ec))
+                {
+                    if (ec)
+                        break;
+                    if (!entry.is_regular_file(ec))
+                        continue;
+                    std::string ext = entry.path().extension().string();
+                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                    if (ext != ".lua" && ext != ".luau" && ext != ".txt")
+                        continue;
+                    std::string content;
+                    if (!ReadWholeFile(entry.path(), content))
+                        continue;
+                    std::istringstream lines(content);
+                    std::string line;
+                    int lineNo = 0;
+                    while (std::getline(lines, line))
+                    {
+                        ++lineNo;
+                        if (!line.empty() && line.back() == '\r')
+                            line.pop_back();
+                        std::string haystack = line;
+                        if (!caseSensitive)
+                            std::transform(haystack.begin(), haystack.end(), haystack.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                        if (haystack.find(needle) != std::string::npos)
+                        {
+                            if ((int)matches.size() >= maxResults)
+                            {
+                                truncated = true;
+                                break;
+                            }
+                            matches.push_back(json{{"file", entry.path().filename().string()}, {"line", lineNo}, {"text", line}});
+                        }
+                    }
+                    if (truncated)
+                        break;
+                }
+            }
+            json out = json::object();
+            out["query"] = query;
+            out["case_sensitive"] = caseSensitive;
+            out["matches"] = std::move(matches);
+            out["truncated"] = truncated;
+            return MakeTextResult(out.dump(2));
+        }
+        if (name == "rename_script")
+        {
+            const std::string oldName = args.value("name", std::string{});
+            const std::string newName = args.value("new_name", std::string{});
+            if (!ValidScriptName(oldName) || !ValidScriptName(newName))
+                return MakeErrorResult("Invalid script name");
+            if (oldName == newName)
+                return MakeTextResult(json{{"ok", true}, {"name", newName}}.dump(2));
+            std::error_code ec;
+            const fs::path oldPath = ScriptsDir() / oldName;
+            const fs::path newPath = ScriptsDir() / newName;
+            if (!fs::is_regular_file(oldPath, ec) || ec)
+                return MakeErrorResult("Script not found: " + oldName);
+            if (fs::exists(newPath, ec) && !ec)
+                return MakeErrorResult("Script already exists: " + newName);
+            fs::rename(oldPath, newPath, ec);
+            if (ec)
+                return MakeErrorResult("Failed to rename script: " + ec.message());
+            const bool tabsUpdated = RenameTabInSettings(oldName, newName);
+            return MakeTextResult(json{{"ok", true}, {"name", newName}, {"old_name", oldName}, {"tabs_updated", tabsUpdated}}.dump(2));
+        }
+        if (name == "read_logs")
+        {
+            int linesWanted = args.value("lines", 100);
+            linesWanted = std::max(1, std::min(linesWanted, 2000));
+            std::string content;
+            const fs::path path = LogPath();
+            json out = json::object();
+            out["path"] = path.string();
+            if (!ReadWholeFile(path, content))
+            {
+                out["exists"] = false;
+                out["lines"] = json::array();
+                out["count"] = 0;
+                return MakeTextResult(out.dump(2));
+            }
+            std::vector<std::string> all;
+            std::istringstream stream(content);
+            std::string line;
+            while (std::getline(stream, line))
+            {
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+                all.push_back(std::move(line));
+            }
+            const int startLine = std::max(0, static_cast<int>(all.size()) - linesWanted);
+            json tail = json::array();
+            for (int i = startLine; i < static_cast<int>(all.size()); ++i)
+                tail.push_back(all[static_cast<size_t>(i)]);
+            out["exists"] = true;
+            out["total_lines"] = all.size();
+            out["count"] = tail.size();
+            out["lines"] = std::move(tail);
+            return MakeTextResult(out.dump(2));
+        }
+        if (name == "screenshot")
+        {
+            const std::string scope = args.value("scope", std::string{"active"});
+            std::string flag;
+            if (scope == "active")
+                flag = "-a";
+            else if (scope == "screen")
+                flag = "-m";
+            else if (scope == "full")
+                flag = "-f";
+            else
+                return MakeErrorResult("Invalid scope (use active, screen, or full)");
+
+            std::error_code ec;
+            const fs::path dir = WorkspaceDir() / "screenshots";
+            fs::create_directories(dir, ec);
+            if (ec)
+                return MakeErrorResult("Could not create screenshots directory: " + ec.message());
+
+            const auto now = std::chrono::system_clock::now();
+            const std::time_t timestamp = std::chrono::system_clock::to_time_t(now);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+            char stamp[64]{};
+            std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", std::localtime(&timestamp));
+            std::string fileName = std::string("screenshot-") + stamp + "-" + std::to_string(ms) + ".png";
+            const fs::path outPath = dir / fileName;
+
+            std::string error;
+            if (!RunCommand({"spectacle", "-b", "-n", flag, "-o", outPath.string()}, error))
+                return MakeErrorResult("screenshot failed: " + error);
+            if (!fs::exists(outPath, ec) || ec)
+                return MakeErrorResult("screenshot command finished but no file was created");
+            json out = json::object();
+            out["ok"] = true;
+            out["path"] = outPath.string();
+            out["scope"] = scope;
+            out["bytes"] = fs::file_size(outPath, ec);
+            return MakeTextResult(out.dump(2));
         }
         if (name == "list_tabs")
         {

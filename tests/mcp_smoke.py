@@ -49,7 +49,18 @@ try:
 
     tools = request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     names = {tool["name"] for tool in tools["result"]["tools"]}
-    for expected in ("list_scripts", "write_script", "execute_script", "list_tabs"):
+    for expected in (
+        "list_scripts",
+        "write_script",
+        "execute_script",
+        "list_tabs",
+        "get_status",
+        "ping",
+        "search_scripts",
+        "rename_script",
+        "read_logs",
+        "screenshot",
+    ):
         assert expected in names, f"missing tool: {expected}"
 
     created = call_tool(3, "create_script", {"name": "smoke.lua"})
@@ -64,13 +75,27 @@ try:
     listed = call_tool(6, "list_scripts")
     assert "smoke.lua" in listed["content"][0]["text"], listed
 
+    search = call_tool(61, "search_scripts", {"query": "RETURN 1"})
+    assert "smoke.lua" in search["content"][0]["text"], search
+
+    renamed = call_tool(62, "rename_script", {"name": "smoke.lua", "new_name": "smoke-renamed.lua"})
+    assert not renamed.get("isError"), renamed
+    read_renamed = call_tool(63, "read_script", {"name": "smoke-renamed.lua"})
+    assert read_renamed["content"][0]["text"] == "return 1\n", read_renamed
+
+    status = call_tool(64, "get_status")
+    assert '"running": false' in status["content"][0]["text"], status
+
+    logs = call_tool(65, "read_logs", {"lines": 5})
+    assert '"exists": false' in logs["content"][0]["text"], logs
+
     bad = call_tool(7, "read_script", {"name": "../outside.lua"})
     assert bad.get("isError"), bad
 
     execute = call_tool(8, "execute_script", {"script": "print(1)"})
     assert execute.get("isError"), execute
 
-    removed = call_tool(9, "delete_script", {"name": "smoke.lua"})
+    removed = call_tool(9, "delete_script", {"name": "smoke-renamed.lua"})
     assert not removed.get("isError"), removed
 finally:
     proc.stdin.close()

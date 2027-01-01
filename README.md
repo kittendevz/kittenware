@@ -119,7 +119,12 @@ It is a small stdio server that lets an AI client read and manage files in `Scri
 It currently exposes these tools:
 
 - `list_scripts`, `read_script`, `write_script`, `create_script`, `delete_script`
-- `execute_script` (pass source with `script` or a file with `name`)
+- `search_scripts` (search text across `Scripts/`)
+- `rename_script` (rename a script and update saved tabs)
+- `get_status`, `ping` (check the registered instance and control server)
+- `read_logs` (tail `Logs.log`)
+- `execute_script` (pass source with `script` or a file with `name`; set `capture_result` to wait for the result and include new log lines)
+- `screenshot` (capture the active window, current screen or full desktop using KDE Spectacle; saved under `Workspace/screenshots`)
 - `list_tabs` (reads from `settings/tabs.json`)
 
 If you do not use MCP clients, you can ignore this completely. To connect one, point it at the installed binary:

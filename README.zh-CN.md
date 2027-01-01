@@ -119,7 +119,12 @@ kittenware 自带 MCP 服务器 `kittenware-mcp`。大多数执行器只负责�
 目前提供的工具：
 
 - `list_scripts`、`read_script`、`write_script`、`create_script`、`delete_script`
-- `execute_script`：通过 `script` 传源码，或者通过 `name` 指定脚本文件
+- `search_scripts`：在 `Scripts/` 中搜索文本
+- `rename_script`：重命名脚本并更新保存的标签页
+- `get_status`、`ping`：检查已注册实例和控制服务器状态
+- `read_logs`：查看 `Logs.log` 的最新内容
+- `execute_script`：通过 `script` 传源码，或者通过 `name` 指定脚本文件；设置 `capture_result` 可等待执行结果并附带新的日志行
+- `screenshot`：使用 KDE Spectacle 截取当前活动窗口、当前屏幕或整个桌面，保存到 `Workspace/screenshots`
 - `list_tabs`：读取 `settings/tabs.json`
 
 如果你不用 MCP 客户端，完全可以忽略这部分。要连接的话，把客户端指向安装好的程序即可：
