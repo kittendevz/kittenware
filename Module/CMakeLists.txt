@@ -29,6 +29,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(KW_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+enable_testing()
 set(LUAU_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/luau)
 
 file(GLOB LUAU_COMPILER_SRC
@@ -75,6 +77,14 @@ set_target_properties(kittenware_mcp PROPERTIES
   OUTPUT_NAME kittenware-mcp
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
 )
+
+add_executable(kittenware_offset_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/offset_table_test.cpp)
+target_include_directories(kittenware_offset_test PRIVATE ${PORT_SRC})
+target_compile_options(kittenware_offset_test PRIVATE -fvisibility=hidden -Wall -Wextra)
+set_target_properties(kittenware_offset_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+add_test(NAME offset_table COMMAND kittenware_offset_test)
 
 add_library(kittenware_platform STATIC
   ${PORT_SRC}/port/hook.cpp

@@ -17,7 +17,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -S --noconfirm --needed \
-            base-devel cmake pkgconf dbus wayland sdl3 curl zstd
+            base-devel cmake pkgconf dbus wayland sdl3 curl zstd python
       - name: Configure
         run: |
           LABEL="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
@@ -35,3 +35,5 @@ jobs:
           ./build/kittenware-ui --help >/dev/null
           ./build/kittenware-mcp --version
           ./build/kittenware-mcp --help >/dev/null
+          ctest --test-dir build --output-on-failure
+          python3 tests/mcp_smoke.py
