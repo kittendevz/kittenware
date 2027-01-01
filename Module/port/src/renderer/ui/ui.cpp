@@ -78,26 +78,14 @@ int g_focusTab = -1;
 std::vector<std::string> g_scriptFiles;
 std::chrono::steady_clock::time_point g_lastScan{};
 
-// the classic starter pack: infinite yield, dex, sunc and the usual suspects.
-const char* script_labels[] = {"Infinite Yield.lua", "UNC Check.lua", "Vuln Test.lua", "Unnamed ESP.lua", "Myriad.lua",
-                               "sUNC.lua", "Cobalt.lua", "Dex.lua", "Executor Tester.lua", "debUNC.lua",
-                               "Thoroughtest.lua"};
+const char* script_labels[] = {"Infinite Yield.lua"};
 
 const char* script_sources[] = {
-    "loadstring(game:HttpGet(\"https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source\"))()",
-    "loadstring(game:HttpGet(\"https://raw.githubusercontent.com/unified-naming-convention/NamingStandard/refs/heads/"
-    "main/UNCCheckEnv.lua\"))()",
-    "loadstring(game:HttpGet(\"https://raw.githubusercontent.com/zryr/Vulnerability-Check/refs/heads/main/Script\"))()",
-    "pcall(function() loadstring(game:HttpGet('https://raw.githubusercontent.com/ic3w0lf22/Unnamed-ESP/master/"
-    "UnnamedESP.lua'))() end)",
-    "loadstring(game:HttpGetAsync(\"https://github.com/Proton-Utilities/Myriad/releases/latest/download/myriad.luau\"))()",
-    "getgenv().sUNCDebug = {[\"printcheckpoints\"] = false, [\"delaybetweentests\"] = 0, "
-    "[\"printtesttimetaken\"] = false} loadstring(game:HttpGet(\"https://script.sunc.su/\"))()",
-    "loadstring(game:HttpGet(\"https://raw.githubusercontent.com/Wortexios/CobaltSpy/refs/heads/main/Cobalt\"))()",
-    "loadstring(game:HttpGet(\"https://raw.githubusercontent.com/infyiff/backup/main/dex.lua\"))()",
-    "loadstring(game:HttpGet(\"https://raw.githubusercontent.com/GmilerlolYT/ExecutorTester/refs/heads/main/Hi\"))()",
-    "loadstring(game:HttpGet(\"https://github.com/alyssagithub/debUNC/raw/main/debUNC.luau\"))()",
-    "loadstring(game:HttpGet(\"https://thoroughtest.lol/script\"))()"};
+    "loadstring(game:HttpGet(\"https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source\"))()"};
+
+const char* legacy_builtin_labels[] = {"UNC Check.lua",  "Vuln Test.lua", "Unnamed ESP.lua", "Myriad.lua",
+                                       "sUNC.lua",      "Cobalt.lua",    "Dex.lua",         "Executor Tester.lua",
+                                       "debUNC.lua",    "Thoroughtest.lua"};
 
 void apply_gray_theme()
 {
@@ -640,8 +628,16 @@ void kw::render::ui::ensure_builtin_scripts()
         return;
     const std::filesystem::path marker = Shared::workspace_folder.parent_path() / "settings" / "builtins_seeded";
     std::error_code ec;
+    std::string marker_version;
     if (std::filesystem::exists(marker, ec) && !ec)
-        return;
+    {
+        std::ifstream markerIn(marker);
+        std::getline(markerIn, marker_version);
+        if (marker_version == "2")
+            return;
+        for (const char* name : legacy_builtin_labels)
+            std::filesystem::remove(std::filesystem::path(Shared::scripts_folder) / name, ec);
+    }
     std::filesystem::create_directories(Shared::scripts_folder, ec);
     if (ec)
         return;
@@ -650,7 +646,7 @@ void kw::render::ui::ensure_builtin_scripts()
     std::filesystem::create_directories(marker.parent_path(), ec);
     std::ofstream markerOut(marker, std::ios::binary | std::ios::trunc);
     if (markerOut)
-        markerOut << "1\n";
+        markerOut << "2\n";
 }
 
 void kw::render::ui::snapshot_lua_frame_state()
