@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=kittenware
+Comment=Launch Sober with the kittenware executor
+Exec=sh -c 'exec "$HOME/.local/bin/kittenware"'
+Icon=kittenware
+Terminal=false
+Categories=Utility;Development;

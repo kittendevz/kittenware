@@ -1,0 +1,1075 @@
+#include "port/keymap.hpp"
+#include "port/ui_ipc.hpp"
+#include "renderer/ui/logo_data.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <fstream>
+#include <poll.h>
+#include <map>
+#include <string>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "imstb_truetype.h"
+#pragma GCC diagnostic pop
+
+namespace ipc = kw::port::ui_ipc;
+
+#ifndef KITTENWARE_VERSION
+#define KITTENWARE_VERSION "v1.0.0 [Sober]"
+#endif
+
+namespace
+{
+std::string FileUrlFromPath(const std::string& path)
+{
+    std::string url = "file://";
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    for (unsigned char c : path)
+    {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' ||
+            c == '-' || c == '_' || c == '.' || c == '~')
+        {
+            url.push_back(static_cast<char>(c));
+        }
+        else
+        {
+            url.push_back('%');
+            url.push_back(kHex[c >> 4]);
+            url.push_back(kHex[c & 0xF]);
+        }
+    }
+    return url;
+}
+
+void OpenWithDesktop(const std::string& target)
+{
+    if (target.empty())
+        return;
+    if (SDL_OpenURL(target.c_str()))
+        return;
+    const pid_t pid = ::fork();
+    if (pid == 0)
+    {
+        ::execlp("xdg-open", "xdg-open", target.c_str(), static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+}
+
+void OpenLocalFile(const std::string& path)
+{
+    if (path.empty())
+        return;
+    OpenWithDesktop(FileUrlFromPath(path));
+}
+
+void OpenUrl(const std::string& url)
+{
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)
+        return;
+    OpenWithDesktop(url);
+}
+
+std::string DataDir()
+{
+    if (const char* override_dir = std::getenv("KITTENWARE_DATA_DIR"); override_dir && *override_dir)
+        return override_dir;
+    const char* home = std::getenv("HOME");
+    std::string home_str = home ? home : ".";
+    std::string kw_app_data = home_str + "/.var/app/org.vinegarhq.Sober/data";
+    struct stat st{};
+    if (::stat(kw_app_data.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+        return kw_app_data + "/kittenware";
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
+        return std::string(xdg) + "/kittenware";
+    return home_str + "/.local/share/kittenware";
+}
+
+void EnsureDir(const std::string& dir)
+{
+    std::string cur;
+    for (size_t i = 0; i <= dir.size(); ++i)
+    {
+        if (i == dir.size() || dir[i] == '/')
+        {
+            if (!cur.empty())
+                ::mkdir(cur.c_str(), 0755);
+        }
+        if (i < dir.size())
+            cur.push_back(dir[i]);
+    }
+}
+
+uint32_t SdlKeyToVk(const SDL_KeyboardEvent& key)
+{
+    const SDL_Keycode k = key.key;
+    if (k >= SDLK_A && k <= SDLK_Z)
+        return static_cast<uint32_t>('A' + (k - SDLK_A));
+    if (k >= SDLK_0 && k <= SDLK_9)
+        return static_cast<uint32_t>(k);
+    if (k >= SDLK_F1 && k <= SDLK_F12)
+        return static_cast<uint32_t>(0x70 + (k - SDLK_F1));
+    if (k >= SDLK_F13 && k <= SDLK_F24)
+        return static_cast<uint32_t>(0x7C + (k - SDLK_F13));
+    switch (k)
+    {
+    case SDLK_KP_0: return 0x60;
+    case SDLK_KP_1: return 0x61;
+    case SDLK_KP_2: return 0x62;
+    case SDLK_KP_3: return 0x63;
+    case SDLK_KP_4: return 0x64;
+    case SDLK_KP_5: return 0x65;
+    case SDLK_KP_6: return 0x66;
+    case SDLK_KP_7: return 0x67;
+    case SDLK_KP_8: return 0x68;
+    case SDLK_KP_9: return 0x69;
+    case SDLK_TAB: return 0x09;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER: return 0x0D;
+    case SDLK_ESCAPE: return 0x1B;
+    case SDLK_BACKSPACE: return 0x08;
+    case SDLK_SPACE: return 0x20;
+    case SDLK_PAGEUP: return 0x21;
+    case SDLK_PAGEDOWN: return 0x22;
+    case SDLK_END: return 0x23;
+    case SDLK_HOME: return 0x24;
+    case SDLK_LEFT: return 0x25;
+    case SDLK_UP: return 0x26;
+    case SDLK_RIGHT: return 0x27;
+    case SDLK_DOWN: return 0x28;
+    case SDLK_PRINTSCREEN: return 0x2C;
+    case SDLK_INSERT: return 0x2D;
+    case SDLK_DELETE: return 0x2E;
+    case SDLK_PAUSE: return 0x13;
+    case SDLK_CAPSLOCK: return 0x14;
+    case SDLK_SCROLLLOCK: return 0x91;
+    case SDLK_NUMLOCKCLEAR: return 0x90;
+    case SDLK_KP_PERIOD:
+    case SDLK_KP_DECIMAL: return 0x6E;
+    case SDLK_KP_DIVIDE: return 0x6F;
+    case SDLK_KP_MULTIPLY: return 0x6A;
+    case SDLK_KP_MINUS: return 0x6D;
+    case SDLK_KP_PLUS: return 0x6B;
+    case SDLK_LSHIFT: return 0xA0;
+    case SDLK_RSHIFT: return 0xA1;
+    case SDLK_LCTRL: return 0xA2;
+    case SDLK_RCTRL: return 0xA3;
+    case SDLK_LALT: return 0xA4;
+    case SDLK_RALT: return 0xA5;
+    case SDLK_LGUI: return 0x5B;
+    case SDLK_RGUI: return 0x5C;
+    case SDLK_APPLICATION: return 0x5D;
+    case SDLK_COMMA: return 0xBC;
+    case SDLK_MINUS: return 0xBD;
+    case SDLK_PERIOD: return 0xBE;
+    case SDLK_SLASH: return 0xBF;
+    case SDLK_SEMICOLON: return 0xBA;
+    case SDLK_EQUALS: return 0xBB;
+    case SDLK_LEFTBRACKET: return 0xDB;
+    case SDLK_BACKSLASH: return 0xDC;
+    case SDLK_RIGHTBRACKET: return 0xDD;
+    case SDLK_GRAVE: return 0xC0;
+    case SDLK_APOSTROPHE: return 0xDE;
+    default: break;
+    }
+    switch (key.scancode)
+    {
+    case SDL_SCANCODE_COMMA: return 0xBC;
+    case SDL_SCANCODE_MINUS: return 0xBD;
+    case SDL_SCANCODE_PERIOD: return 0xBE;
+    case SDL_SCANCODE_SLASH: return 0xBF;
+    case SDL_SCANCODE_SEMICOLON: return 0xBA;
+    case SDL_SCANCODE_EQUALS: return 0xBB;
+    case SDL_SCANCODE_LEFTBRACKET: return 0xDB;
+    case SDL_SCANCODE_BACKSLASH: return 0xDC;
+    case SDL_SCANCODE_RIGHTBRACKET: return 0xDD;
+    case SDL_SCANCODE_GRAVE: return 0xC0;
+    case SDL_SCANCODE_APOSTROPHE: return 0xDE;
+    default: return 0;
+    }
+}
+
+uint32_t SdlButtonToImGui(Uint8 button)
+{
+    switch (button)
+    {
+    case SDL_BUTTON_LEFT: return 0;
+    case SDL_BUTTON_RIGHT: return 1;
+    case SDL_BUTTON_MIDDLE: return 2;
+    case SDL_BUTTON_X1: return 3;
+    case SDL_BUTTON_X2: return 4;
+    default: return 0xFF;
+    }
+}
+
+void QueueMessage(std::vector<uint8_t>& out, ipc::MsgType type, const void* payload, uint32_t size)
+{
+    const size_t offset = out.size();
+    out.resize(offset + sizeof(ipc::Header) + size);
+    ipc::Header header{};
+    header.magic = ipc::kMagic;
+    header.version = ipc::kVersion;
+    header.type = static_cast<uint16_t>(type);
+    header.payloadSize = size;
+    std::memcpy(out.data() + offset, &header, sizeof(header));
+    if (size > 0 && payload)
+        std::memcpy(out.data() + offset + sizeof(header), payload, size);
+}
+
+bool FlushOut(int fd, std::vector<uint8_t>& out, size_t& offset)
+{
+    while (offset < out.size())
+    {
+        const ssize_t n = ::send(fd, out.data() + offset, out.size() - offset, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n > 0)
+        {
+            offset += static_cast<size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return true;
+        return false;
+    }
+    out.clear();
+    offset = 0;
+    return true;
+}
+
+struct TextureEntry
+{
+    SDL_Texture* texture = nullptr;
+    uint32_t width = 0, height = 0;
+};
+
+struct WaitingTextRenderer
+{
+    std::vector<unsigned char> fontData;
+    stbtt_fontinfo font{};
+    stbtt_bakedchar baked[96]{};
+    int fontOffset = -1;
+    int bakedPx = 0;
+    bool fontTried = false;
+    SDL_Texture* texture = nullptr;
+
+    ~WaitingTextRenderer()
+    {
+        Destroy();
+    }
+
+    void Destroy()
+    {
+        if (texture)
+        {
+            SDL_DestroyTexture(texture);
+            texture = nullptr;
+        }
+    }
+
+    bool LoadFont()
+    {
+        if (fontTried)
+            return fontOffset >= 0;
+        fontTried = true;
+        const char* candidates[] = {
+            "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+            "/usr/share/fonts/cantarell/Cantarell-VF.otf",
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+            "/run/host/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        };
+        for (const char* path : candidates)
+        {
+            std::ifstream in(path, std::ios::binary);
+            if (!in)
+                continue;
+            fontData.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (fontData.empty())
+                continue;
+            const int offset = stbtt_GetFontOffsetForIndex(fontData.data(), 0);
+            if (offset >= 0 && stbtt_InitFont(&font, fontData.data(), offset))
+            {
+                fontOffset = offset;
+                return true;
+            }
+            fontData.clear();
+        }
+        return false;
+    }
+
+    bool EnsureTexture(SDL_Renderer* renderer, int px)
+    {
+        if (bakedPx == px && texture)
+            return true;
+        if (!LoadFont())
+            return false;
+        constexpr int kTexW = 512;
+        constexpr int kTexH = 512;
+        std::vector<unsigned char> bitmap(static_cast<size_t>(kTexW) * kTexH, 0);
+        std::memset(baked, 0, sizeof(baked));
+        const int r = stbtt_BakeFontBitmap(fontData.data(), fontOffset, static_cast<float>(px), bitmap.data(), kTexW, kTexH, 32, 96, baked);
+        if (r <= 0)
+            return false;
+        std::vector<uint32_t> pixels(static_cast<size_t>(kTexW) * kTexH);
+        for (size_t i = 0; i < pixels.size(); ++i)
+            pixels[i] = (static_cast<uint32_t>(bitmap[i]) << 24) | 0x00FFFFFFu;
+        Destroy();
+        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, kTexW, kTexH);
+        if (!texture)
+            return false;
+        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+        SDL_UpdateTexture(texture, nullptr, pixels.data(), kTexW * static_cast<int>(sizeof(uint32_t)));
+        bakedPx = px;
+        return true;
+    }
+
+    bool Render(SDL_Renderer* renderer, int pw, int ph, float dpiScale)
+    {
+        const float dpi = dpiScale > 0.5f ? dpiScale : 1.0f;
+        const int px = std::max(14, static_cast<int>(std::lround(20.0f * dpi)));
+        if (!EnsureTexture(renderer, px))
+            return false;
+        const char* msg = "Waiting for kittenware / Roblox...";
+        const float scale = stbtt_ScaleForPixelHeight(&font, static_cast<float>(bakedPx));
+        int ascent = 0, descent = 0, lineGap = 0;
+        stbtt_GetFontVMetrics(&font, &ascent, &descent, &lineGap);
+        const float ascentPx = static_cast<float>(ascent) * scale;
+        const float descentPx = static_cast<float>(descent) * scale;
+        float width = 0.0f;
+        for (const unsigned char* c = reinterpret_cast<const unsigned char*>(msg); *c; ++c)
+        {
+            if (*c >= 32 && *c < 128)
+                width += baked[*c - 32].xadvance;
+        }
+        const float height = ascentPx - descentPx;
+        float x = std::floor((static_cast<float>(pw) - width) * 0.5f);
+        const float baseline = std::floor((static_cast<float>(ph) - height) * 0.5f) + ascentPx;
+        SDL_SetTextureColorMod(texture, 190, 198, 214);
+        for (const unsigned char* c = reinterpret_cast<const unsigned char*>(msg); *c; ++c)
+        {
+            if (*c < 32 || *c >= 128)
+                continue;
+            const stbtt_bakedchar& bc = baked[*c - 32];
+            const float gw = static_cast<float>(bc.x1 - bc.x0);
+            const float gh = static_cast<float>(bc.y1 - bc.y0);
+            if (gw > 0.0f && gh > 0.0f)
+            {
+                SDL_FRect src{static_cast<float>(bc.x0), static_cast<float>(bc.y0), gw, gh};
+                SDL_FRect dst{std::floor(x + bc.xoff), std::floor(baseline + bc.yoff), gw, gh};
+                SDL_RenderTexture(renderer, texture, &src, &dst);
+            }
+            x += bc.xadvance;
+        }
+        return true;
+    }
+};
+
+struct FrameData
+{
+    uint32_t width = 0, height = 0;
+    uint32_t frameId = 0;
+    std::vector<SDL_Vertex> vertices;
+    std::vector<int> indices;
+    std::vector<ipc::DrawCmd> cmds;
+    bool valid = false;
+};
+
+struct App
+{
+    SDL_Window* window = nullptr;
+    SDL_Renderer* renderer = nullptr;
+    int sock = -1;
+    std::string socketPath;
+    std::vector<uint8_t> inBuffer;
+    std::map<uint32_t, TextureEntry> textures;
+    FrameData frame;
+    bool windowShown = false;
+    bool wantShown = false;
+    bool hiddenArg = false;
+    bool explicitVisibility = false;
+    bool quit = false;
+    float scaleX = 1.0f, scaleY = 1.0f;
+    uint64_t frameCounter = 0;
+    bool needRedraw = true;
+    std::chrono::steady_clock::time_point lastConnectAttempt{};
+    std::vector<uint8_t> outBuffer;
+    size_t outOffset = 0;
+    WaitingTextRenderer waitingText;
+
+    bool FlushPending()
+    {
+        if (sock < 0)
+        {
+            outBuffer.clear();
+            outOffset = 0;
+            return true;
+        }
+        if (!FlushOut(sock, outBuffer, outOffset))
+        {
+            Disconnect();
+            return false;
+        }
+        if (outBuffer.size() > 4u * 1024u * 1024u)
+        {
+            Disconnect();
+            return false;
+        }
+        return true;
+    }
+
+    bool SendMsg(ipc::MsgType type, const void* payload, uint32_t size)
+    {
+        if (sock < 0)
+            return false;
+        QueueMessage(outBuffer, type, payload, size);
+        return FlushPending();
+    }
+
+    bool SendInput(const ipc::InputEvent& ev)
+    {
+        return SendMsg(ipc::MsgType::Input, &ev, sizeof(ev));
+    }
+
+    void Disconnect()
+    {
+        if (sock >= 0)
+        {
+            ::close(sock);
+            sock = -1;
+        }
+        inBuffer.clear();
+        outBuffer.clear();
+        outOffset = 0;
+        for (auto& [id, entry] : textures)
+            if (entry.texture)
+                SDL_DestroyTexture(entry.texture);
+        textures.clear();
+        frame = FrameData{};
+        needRedraw = true;
+    }
+
+    bool Connect()
+    {
+        Disconnect();
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0)
+            return false;
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        if (socketPath.size() >= sizeof(addr.sun_path))
+        {
+            ::close(fd);
+            return false;
+        }
+        std::strncpy(addr.sun_path, socketPath.c_str(), sizeof(addr.sun_path) - 1);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0)
+        {
+            ::close(fd);
+            return false;
+        }
+        sock = fd;
+        const int flags = ::fcntl(sock, F_GETFL, 0);
+        if (flags >= 0)
+            ::fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        if (w <= 0 || h <= 0)
+        {
+            w = 1120;
+            h = 560;
+        }
+        ipc::SizeInfo size{static_cast<int32_t>(w), static_cast<int32_t>(h)};
+        return SendMsg(ipc::MsgType::Hello, &size, sizeof(size));
+    }
+
+    void SetWindowShown(bool show)
+    {
+        if (show == windowShown)
+            return;
+        windowShown = show;
+        if (show)
+        {
+            SDL_ShowWindow(window);
+            SDL_RaiseWindow(window);
+            SDL_StartTextInput(window);
+        }
+        else
+        {
+            SDL_StopTextInput(window);
+            SDL_HideWindow(window);
+        }
+        needRedraw = true;
+    }
+
+    void RequestHide()
+    {
+        if (sock >= 0)
+            SendMsg(ipc::MsgType::HideRequest, nullptr, 0);
+        wantShown = false;
+        explicitVisibility = true;
+        SetWindowShown(false);
+        if (sock < 0)
+            quit = true;
+    }
+
+    void HandleMessage(uint16_t type, const uint8_t* payload, uint32_t size)
+    {
+        switch (static_cast<ipc::MsgType>(type))
+        {
+        case ipc::MsgType::Visibility:
+            if (size >= sizeof(ipc::VisibilityInfo))
+            {
+                ipc::VisibilityInfo info{};
+                std::memcpy(&info, payload, sizeof(info));
+                wantShown = info.visible != 0;
+                explicitVisibility = true;
+                SetWindowShown(wantShown);
+            }
+            break;
+        case ipc::MsgType::WindowCommand:
+            if (size >= sizeof(ipc::WindowCommandInfo))
+            {
+                ipc::WindowCommandInfo info{};
+                std::memcpy(&info, payload, sizeof(info));
+                switch (info.command)
+                {
+                case ipc::WindowMinimize:
+                    SDL_MinimizeWindow(window);
+                    break;
+                case ipc::WindowMaximizeToggle:
+                    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)
+                        SDL_RestoreWindow(window);
+                    else
+                        SDL_MaximizeWindow(window);
+                    break;
+                case ipc::WindowClose:
+                    RequestHide();
+                    break;
+                case ipc::WindowFocus:
+                    SDL_RaiseWindow(window);
+                    break;
+                default:
+                    break;
+                }
+            }
+            break;
+        case ipc::MsgType::ClipboardSet:
+            if (size <= (16u << 20))
+            {
+                std::string text(reinterpret_cast<const char*>(payload), size);
+                SDL_SetClipboardText(text.c_str());
+            }
+            break;
+        case ipc::MsgType::OpenFile:
+            if (size > 0 && size <= (16u << 20))
+                OpenLocalFile(std::string(reinterpret_cast<const char*>(payload), size));
+            break;
+        case ipc::MsgType::OpenUrl:
+            if (size > 0 && size <= (16u << 20))
+                OpenUrl(std::string(reinterpret_cast<const char*>(payload), size));
+            break;
+        case ipc::MsgType::Texture:
+            if (size >= sizeof(ipc::TextureOp))
+            {
+                ipc::TextureOp op{};
+                std::memcpy(&op, payload, sizeof(op));
+                if (op.kind == ipc::TextureDestroy)
+                {
+                    auto it = textures.find(op.id);
+                    if (it != textures.end())
+                    {
+                        if (it->second.texture)
+                            SDL_DestroyTexture(it->second.texture);
+                        textures.erase(it);
+                    }
+                }
+                else if (op.kind == ipc::TextureUpsert && op.width > 0 && op.height > 0 &&
+                         op.width <= 16384 && op.height <= 16384 &&
+                         op.dataSize == op.width * op.height * 4 &&
+                         size >= sizeof(ipc::TextureOp) + op.dataSize)
+                {
+                    auto it = textures.find(op.id);
+                    if (it != textures.end() && it->second.texture &&
+                        (it->second.width != op.width || it->second.height != op.height))
+                    {
+                        SDL_DestroyTexture(it->second.texture);
+                        it->second.texture = nullptr;
+                    }
+                    TextureEntry& entry = textures[op.id];
+                    if (!entry.texture)
+                    {
+                        entry.texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
+                                                          static_cast<int>(op.width), static_cast<int>(op.height));
+                        if (entry.texture)
+                        {
+                            SDL_SetTextureBlendMode(entry.texture, SDL_BLENDMODE_BLEND);
+                            SDL_SetTextureScaleMode(entry.texture, SDL_SCALEMODE_LINEAR);
+                        }
+                    }
+                    entry.width = op.width;
+                    entry.height = op.height;
+                    if (entry.texture)
+                    {
+                        SDL_UpdateTexture(entry.texture, nullptr, payload + sizeof(ipc::TextureOp),
+                                          static_cast<int>(op.width * 4));
+                    }
+                    needRedraw = true;
+                }
+            }
+            break;
+        case ipc::MsgType::Frame:
+            if (size >= sizeof(ipc::FrameHeader))
+            {
+                ipc::FrameHeader fh{};
+                std::memcpy(&fh, payload, sizeof(fh));
+                const size_t vertexBytes = static_cast<size_t>(fh.vertexCount) * sizeof(ipc::DrawVertex);
+                const size_t indexBytes = static_cast<size_t>(fh.indexCount) * sizeof(uint32_t);
+                const size_t cmdBytes = static_cast<size_t>(fh.cmdCount) * sizeof(ipc::DrawCmd);
+                if (fh.vertexCount <= 1000000 && fh.indexCount <= 5000000 && fh.cmdCount <= 100000 &&
+                    size == sizeof(fh) + vertexBytes + indexBytes + cmdBytes)
+                {
+                    const uint8_t* ptr = payload + sizeof(fh);
+                    const auto* rawVerts = reinterpret_cast<const ipc::DrawVertex*>(ptr);
+                    frame.vertices.resize(fh.vertexCount);
+                    for (uint32_t i = 0; i < fh.vertexCount; ++i)
+                    {
+                        const ipc::DrawVertex& src = rawVerts[i];
+                        SDL_Vertex& dst = frame.vertices[i];
+                        dst.position.x = src.x;
+                        dst.position.y = src.y;
+                        dst.tex_coord.x = src.u;
+                        dst.tex_coord.y = src.v;
+                        dst.color.r = static_cast<float>(src.col & 0xFF) / 255.0f;
+                        dst.color.g = static_cast<float>((src.col >> 8) & 0xFF) / 255.0f;
+                        dst.color.b = static_cast<float>((src.col >> 16) & 0xFF) / 255.0f;
+                        dst.color.a = static_cast<float>((src.col >> 24) & 0xFF) / 255.0f;
+                    }
+                    ptr += vertexBytes;
+                    const auto* rawIdx = reinterpret_cast<const uint32_t*>(ptr);
+                    frame.indices.resize(fh.indexCount);
+                    for (uint32_t i = 0; i < fh.indexCount; ++i)
+                        frame.indices[i] = static_cast<int>(rawIdx[i]);
+                    ptr += indexBytes;
+                    frame.cmds.resize(fh.cmdCount);
+                    if (fh.cmdCount > 0)
+                        std::memcpy(frame.cmds.data(), ptr, cmdBytes);
+                    frame.width = fh.width;
+                    frame.height = fh.height;
+                    frame.frameId = fh.frameId;
+                    frame.valid = true;
+                    needRedraw = true;
+                }
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    void ReadSocket()
+    {
+        if (sock < 0)
+            return;
+        uint8_t temp[16384];
+        for (;;)
+        {
+            const ssize_t n = ::recv(sock, temp, sizeof(temp), MSG_DONTWAIT);
+            if (n > 0)
+            {
+                inBuffer.insert(inBuffer.end(), temp, temp + n);
+                continue;
+            }
+            if (n == 0)
+            {
+                Disconnect();
+                return;
+            }
+            if (errno == EINTR)
+                continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                break;
+            Disconnect();
+            return;
+        }
+        size_t consumed = 0;
+        while (inBuffer.size() - consumed >= sizeof(ipc::Header))
+        {
+            ipc::Header header{};
+            std::memcpy(&header, inBuffer.data() + consumed, sizeof(header));
+            if (header.magic != ipc::kMagic || header.version != ipc::kVersion ||
+                header.payloadSize > ipc::kMaxPayload)
+            {
+                Disconnect();
+                return;
+            }
+            const size_t total = sizeof(ipc::Header) + header.payloadSize;
+            if (inBuffer.size() - consumed < total)
+                break;
+            HandleMessage(header.type, inBuffer.data() + consumed + sizeof(ipc::Header), header.payloadSize);
+            consumed += total;
+        }
+        if (consumed > 0)
+            inBuffer.erase(inBuffer.begin(), inBuffer.begin() + static_cast<long>(consumed));
+    }
+
+    void HandleSdlEvent(const SDL_Event& event)
+    {
+        switch (event.type)
+        {
+        case SDL_EVENT_QUIT:
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            RequestHide();
+            break;
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        case SDL_EVENT_WINDOW_RESIZED:
+        {
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            if (sock >= 0 && pw > 0 && ph > 0)
+            {
+                ipc::SizeInfo info{static_cast<int32_t>(pw), static_cast<int32_t>(ph)};
+                SendMsg(ipc::MsgType::Resize, &info, sizeof(info));
+            }
+            needRedraw = true;
+            break;
+        }
+        case SDL_EVENT_WINDOW_EXPOSED:
+            needRedraw = true;
+            break;
+        case SDL_EVENT_MOUSE_MOTION:
+        {
+            ipc::InputEvent ev{};
+            ev.type = ipc::InputMouseMove;
+            ev.x = event.motion.x * scaleX;
+            ev.y = event.motion.y * scaleY;
+            if (sock >= 0 && !SendInput(ev))
+                Disconnect();
+            break;
+        }
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        {
+            const uint32_t button = SdlButtonToImGui(event.button.button);
+            if (button >= 5)
+                break;
+            ipc::InputEvent ev{};
+            ev.type = ipc::InputMouseButton;
+            ev.button = static_cast<uint8_t>(button);
+            ev.down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 1 : 0;
+            ev.x = event.button.x * scaleX;
+            ev.y = event.button.y * scaleY;
+            if (sock >= 0 && !SendInput(ev))
+                Disconnect();
+            break;
+        }
+        case SDL_EVENT_MOUSE_WHEEL:
+        {
+            ipc::InputEvent ev{};
+            ev.type = ipc::InputWheel;
+            ev.x = event.wheel.x;
+            ev.y = event.wheel.y;
+            if (sock >= 0 && !SendInput(ev))
+                Disconnect();
+            break;
+        }
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+        {
+            ipc::InputEvent ev{};
+            ev.type = ipc::InputFocus;
+            ev.down = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? 1 : 0;
+            if (sock >= 0 && !SendInput(ev))
+                Disconnect();
+            break;
+        }
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        {
+            ipc::InputEvent ev{};
+            ev.type = ipc::InputPointerLeave;
+            if (sock >= 0 && !SendInput(ev))
+                Disconnect();
+            break;
+        }
+        case SDL_EVENT_TEXT_INPUT:
+        {
+            ipc::InputEvent ev{};
+            ev.type = ipc::InputText;
+            ev.down = 1;
+            if (event.text.text)
+            {
+                const size_t n = std::min<size_t>(sizeof(ev.text) - 1, std::strlen(event.text.text));
+                std::memcpy(ev.text, event.text.text, n);
+                ev.text[n] = '\0';
+            }
+            if (sock >= 0 && !SendInput(ev))
+                Disconnect();
+            break;
+        }
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+        {
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat)
+                break;
+            if (event.type == SDL_EVENT_KEY_DOWN &&
+                ((event.key.key == SDLK_V && (event.key.mod & SDL_KMOD_CTRL)) ||
+                 (event.key.key == SDLK_INSERT && (event.key.mod & SDL_KMOD_SHIFT))))
+            {
+                if (char* clip = SDL_GetClipboardText())
+                {
+                    const size_t clip_len = std::strlen(clip);
+                    if (clip_len <= (16u << 20) && sock >= 0)
+                    {
+                        if (!SendMsg(ipc::MsgType::ClipboardText, clip, static_cast<uint32_t>(clip_len)))
+                            Disconnect();
+                    }
+                    SDL_free(clip);
+                }
+            }
+            ipc::InputEvent ev{};
+            ev.type = ipc::InputKey;
+            ev.vk = SdlKeyToVk(event.key);
+            ev.evdev = kw::port::keymap::vk_to_evdev(ev.vk);
+            ev.down = event.type == SDL_EVENT_KEY_DOWN ? 1 : 0;
+            if (sock >= 0 && !SendInput(ev))
+                Disconnect();
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    void Render()
+    {
+        if (!windowShown)
+            return;
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        if (pw <= 0 || ph <= 0)
+            return;
+        SDL_SetRenderDrawColor(renderer, 45, 45, 45, 255);
+        SDL_RenderClear(renderer);
+
+        if (frame.valid && !frame.vertices.empty() && !frame.indices.empty())
+        {
+            for (const ipc::DrawCmd& cmd : frame.cmds)
+            {
+                if (cmd.elemCount == 0)
+                    continue;
+                float x0 = std::max(cmd.clipX0, 0.0f);
+                float y0 = std::max(cmd.clipY0, 0.0f);
+                float x1 = std::min(cmd.clipX1, static_cast<float>(pw));
+                float y1 = std::min(cmd.clipY1, static_cast<float>(ph));
+                if (x1 <= x0 || y1 <= y0)
+                    continue;
+                const SDL_Rect clip{static_cast<int>(std::floor(x0)), static_cast<int>(std::floor(y0)),
+                                    static_cast<int>(std::ceil(x1 - x0)), static_cast<int>(std::ceil(y1 - y0))};
+                SDL_SetRenderClipRect(renderer, &clip);
+                auto it = textures.find(cmd.textureId);
+                if (it == textures.end() || !it->second.texture)
+                    continue;
+                if (cmd.indexOffset + cmd.elemCount > frame.indices.size())
+                    continue;
+                SDL_RenderGeometry(renderer, it->second.texture, frame.vertices.data(),
+                                   static_cast<int>(frame.vertices.size()),
+                                   frame.indices.data() + cmd.indexOffset, static_cast<int>(cmd.elemCount));
+            }
+            SDL_SetRenderClipRect(renderer, nullptr);
+        }
+        else if (sock < 0)
+        {
+            SDL_SetRenderDrawColor(renderer, 190, 198, 214, 255);
+            if (!waitingText.Render(renderer, pw, ph, scaleY))
+            {
+                const char* msg = "Waiting for kittenware / Roblox...";
+                const float tw = static_cast<float>(std::strlen(msg) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
+                const float th = static_cast<float>(SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
+                SDL_RenderDebugText(renderer, (pw - tw) * 0.5f, (ph - th) * 0.5f, msg);
+            }
+        }
+        SDL_RenderPresent(renderer);
+        needRedraw = false;
+    }
+
+    void UpdateScale()
+    {
+        int ww = 0, wh = 0, pw = 0, ph = 0;
+        SDL_GetWindowSize(window, &ww, &wh);
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        scaleX = ww > 0 && pw > 0 ? static_cast<float>(pw) / static_cast<float>(ww) : 1.0f;
+        scaleY = wh > 0 && ph > 0 ? static_cast<float>(ph) / static_cast<float>(wh) : 1.0f;
+    }
+};
+
+int Run(int argc, char** argv)
+{
+    std::string socketPath;
+    bool hidden = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (!std::strcmp(argv[i], "--hidden"))
+            hidden = true;
+        else if (!std::strcmp(argv[i], "--socket") && i + 1 < argc)
+            socketPath = argv[++i];
+    }
+    const std::string dir = DataDir();
+    EnsureDir(dir);
+    if (socketPath.empty())
+        socketPath = dir + "/ui.sock";
+
+    const std::string lockPath = dir + "/ui-app.lock";
+    const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (lockFd >= 0 && ::flock(lockFd, LOCK_EX | LOCK_NB) != 0)
+    {
+        std::fprintf(stderr, "[kittenware] already running\n");
+        ::close(lockFd);
+        return 0;
+    }
+
+    const std::string window_title = std::string("kittenware ") + KITTENWARE_VERSION;
+    SDL_SetHint(SDL_HINT_APP_ID, "com.kittenware.ui");
+    SDL_SetHint(SDL_HINT_APP_NAME, window_title.c_str());
+    SDL_SetAppMetadata("kittenware", KITTENWARE_VERSION, "com.kittenware.ui");
+
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
+    {
+        std::fprintf(stderr, "[kittenware] SDL video init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    // prevent the cursed 1x1 window screenshot. the ui needs room to breathe.
+    constexpr int kInitialWidth = 1120;
+    constexpr int kInitialHeight = 600;
+    SDL_Window* window = SDL_CreateWindow(window_title.c_str(), kInitialWidth, kInitialHeight,
+                                          SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN |
+                                              SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window)
+    {
+        std::fprintf(stderr, "[kittenware] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        return 1;
+    }
+    SDL_SetWindowMinimumSize(window, kInitialWidth, kInitialHeight);
+    if (SDL_Surface* icon = SDL_CreateSurfaceFrom(
+            kw::render::ui::logo_size, kw::render::ui::logo_size,
+            SDL_PIXELFORMAT_RGBA32,
+            const_cast<uint32_t*>(kw::render::ui::logo_pixels),
+            kw::render::ui::logo_size * static_cast<int>(sizeof(uint32_t))))
+    {
+        SDL_SetWindowIcon(window, icon);
+        SDL_DestroySurface(icon);
+    }
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, "software");
+    if (!renderer)
+        renderer = SDL_CreateRenderer(window, nullptr);
+    if (!renderer)
+    {
+        std::fprintf(stderr, "[kittenware] SDL_CreateRenderer failed: %s\n", SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        return 1;
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+
+    App app;
+    app.window = window;
+    app.renderer = renderer;
+    app.socketPath = socketPath;
+    app.hiddenArg = hidden;
+    if (!hidden)
+    {
+        app.wantShown = true;
+        app.SetWindowShown(true);
+    }
+
+    while (!app.quit)
+    {
+        const auto frameStart = std::chrono::steady_clock::now();
+
+        if (app.sock < 0)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - app.lastConnectAttempt >= std::chrono::milliseconds(200))
+            {
+                app.lastConnectAttempt = now;
+                if (app.Connect())
+                {
+                    app.needRedraw = true;
+                }
+            }
+        }
+
+        pollfd pfd{-1, POLLIN, 0};
+        if (app.sock >= 0)
+        {
+            pfd.fd = app.sock;
+            if (app.outOffset < app.outBuffer.size())
+                pfd.events |= POLLOUT;
+            const int ready = ::poll(&pfd, 1, 16);
+            if (ready > 0)
+            {
+                if (pfd.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))
+                    app.ReadSocket();
+                if (app.sock >= 0 && (pfd.revents & POLLOUT))
+                    app.FlushPending();
+            }
+        }
+        else
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+
+        app.UpdateScale();
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+            app.HandleSdlEvent(event);
+        if (app.sock >= 0)
+            app.FlushPending();
+
+        if (!app.windowShown && !app.explicitVisibility && !hidden)
+        {
+            app.wantShown = true;
+            app.SetWindowShown(true);
+        }
+        if (app.windowShown && app.needRedraw)
+            app.Render();
+
+        const auto elapsed = std::chrono::steady_clock::now() - frameStart;
+        if (elapsed < std::chrono::milliseconds(16))
+            std::this_thread::sleep_for(std::chrono::milliseconds(16) - elapsed);
+    }
+
+    app.Disconnect();
+    app.waitingText.Destroy();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    if (lockFd >= 0)
+        ::close(lockFd);
+    return 0;
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    return Run(argc, argv);
+}

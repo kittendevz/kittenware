@@ -1,0 +1,54 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Bootstrap container
+        run: pacman -Syu --noconfirm --needed git nodejs
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          pacman -S --noconfirm --needed \
+            base-devel cmake pkgconf dbus wayland sdl3 curl zstd github-cli
+      - name: Build
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release \
+            -DKITTENWARE_VERSION="${TAG} [Sober]"
+          cmake --build build -j"$(nproc)"
+      - name: Package
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG="kittenware-${TAG}-linux-x86_64"
+          mkdir -p "dist/${PKG}/assets"
+          cp build/libroblox_module.so build/kittenware-ui build/kittenware-mcp build/decompiler-linux build/Tovek-LICENSE.txt "dist/${PKG}/"
+          cp install.sh sober-launch.sh kittenware.desktop README.md LICENSE THIRD_PARTY_NOTICES.md "dist/${PKG}/"
+          cp assets/kittenware.png "dist/${PKG}/assets/"
+          chmod +x "dist/${PKG}/install.sh" "dist/${PKG}/sober-launch.sh"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          (cd dist && sha256sum "${PKG}.tar.gz" > SHA256SUMS.txt)
+          ls -lh dist
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          TAG="${GITHUB_REF_NAME}"
+          PKG="kittenware-${TAG}-linux-x86_64"
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/${PKG}.tar.gz" dist/SHA256SUMS.txt \
+              --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "$TAG" "dist/${PKG}.tar.gz" dist/SHA256SUMS.txt \
+              --title "kittenware ${TAG}" --generate-notes --repo "${GITHUB_REPOSITORY}"
+          fi

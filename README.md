@@ -1,0 +1,154 @@
+<p align="center"><img src="assets/kittenware-long.png" width="640" alt="kittenware"></p>
+
+# kittenware
+
+kittenware is a Roblox executor for Roblox Android on Linux through Sober. Execution and the game-side hooks run inside an injected module, while the editor and menu live in their own desktop app called `kittenware-ui`. Under the hood it is a pile of hooks built to troll the Roblox engine into doing things it was not planning to do.
+
+A quick look at the UI:
+
+<p align="center"><img src="assets/preview.png" width="820" alt="kittenware UI"></p>
+
+## Current target
+
+- Roblox Android `2.750.0.2046` (x86_64)
+- `libroblox.so` build ID `13370089`
+- Sober (`org.vinegarhq.Sober`)
+
+> [!TIP]
+> **Android Roblox does not ship Hyperion**, which is a big part of why this approach works under Sober in the first place.
+
+This build is tied to that Roblox version. It will PROBABLY be updated for newer versions, though you can always fork and update it yourself manually. If Roblox moves one offset and everything breaks, that is just Roblox doing Roblox things.
+
+Some notes before you try it:
+
+- sUNC results were 83/86 (96%) during testing. The 3 missing checks come from `getscriptbytecode` returning Roblox v14 bytecode, which the sUNC verifier treats as spoofed, so `decompile` and basic `loadstring` cannot be verified. The functions still work locally. The verifier is just throwing a small tantrum about the bytecode version.
+
+## How kittenware works
+
+The launch flow looks like this:
+
+1. The `kittenware` launcher (or `sober-launch.sh` from the repo) starts the separate `kittenware-ui` app, then launches Sober with `LD_PRELOAD=/var/data/sober/libroblox_module.so`. The preload loads our shared library into the Sober process before Roblox starts.
+2. The module waits for `libroblox.so`, checks its build ID and binds the offset slots for that Roblox version. If the build does not match, it logs the mismatch and does not start the executor. No point pretending it works.
+3. Once Roblox is ready, the module hooks into the task scheduler, creates an exploit Lua thread and builds a custom Luau environment. That environment is where functions like `loadstring`, `getgenv`, `fireclickdetector`, `Drawing.new` and the other sUNC APIs come from.
+4. When you press Execute in the editor, the script goes from the UI to the module through the local UI socket. The module compiles it and schedules it on the exploit thread, which runs it inside the game, assuming the game agrees.
+5. The module also starts a small loopback control server whose details are written to `control.json`. This is what `kittenware-mcp` talks to when an AI client runs a script.
+6. `decompile()` and saveinstance use the local Tovek decompiler server that gets started on demand. Tovek is downloaded during the build and installed next to the module.
+
+The script editor itself is not tied to any one instance. Since there is only one running instance now, Execute simply queues the script for that local module.
+
+## Installing
+
+### Prebuilt release
+
+If you do not want to build anything, download the latest `kittenware-vX-linux-x86_64.tar.gz` from the GitHub Releases page, extract it, and run:
+
+```bash
+./install.sh
+```
+
+The release package already contains the module, UI app, MCP bridge, decompiler and licenses, so the install script just copies them into place and adds the launcher, desktop entry and icon. Then start it with `kittenware` or the desktop entry.
+
+### From source
+
+The install script builds everything, including the Tovek decompiler that gets downloaded during the build, then copies the module, UI app, MCP bridge, launcher, desktop entry and icon into place.
+
+```bash
+./install.sh
+```
+
+If you already built everything and just want to install the current `build/` output:
+
+```bash
+./install.sh --no-build
+```
+
+To remove the installed files later:
+
+```bash
+./uninstall.sh          # removes binaries and desktop entry, keeps your data
+./uninstall.sh --purge  # also removes ~/.var/app/org.vinegarhq.Sober/data/kittenware
+```
+
+## Launching
+
+After installing, you can start everything with:
+
+```bash
+kittenware
+```
+
+Or click the **kittenware** desktop entry. If you are running straight from the repo, `./sober-launch.sh` does the same thing.
+
+The **OPTIONS** menu has feature toggles, Open logs, Copy diagnostics and an update check. The update check only tells you when a newer release exists and gives you an Open releases button. It never downloads or installs anything by itself.
+
+You can also start Flatpak directly with the module preloaded:
+
+```bash
+flatpak run --env=LD_PRELOAD=/var/data/sober/libroblox_module.so org.vinegarhq.Sober
+```
+
+There is also a tiny fallback launcher in `Injector/fd_launch.c` if you need it:
+
+```bash
+gcc -O2 Injector/fd_launch.c -o fd_launch
+```
+
+## Where files go
+
+Everything persistent is stored under `~/.var/app/org.vinegarhq.Sober/data/kittenware/`:
+
+- `Scripts/`: scripts shown in the right-hand panel
+- `Workspace/`: workspace and decompiler output
+- `autoexec/`: scripts that run automatically
+- `settings/`: saved tabs in `tabs.json`, save-instance settings, and feature toggles
+- `control.json`: connection details for the running instance
+
+Tabs and their contents are saved in `settings/tabs.json` when you edit them and are restored next time you open the UI. Delete `settings/` if you want the executor to forget everything, including your tabs. You have been warned.
+
+## MCP bridge
+
+`kittenware-mcp` is a small stdio MCP server that lets an AI client work with a running executor instance. After installing, it's at `~/.var/app/org.vinegarhq.Sober/data/sober/kittenware-mcp`. Point your MCP client at it like this:
+
+```json
+{
+  "mcpServers": {
+    "kittenware": {
+      "command": "/home/<your-user>/.var/app/org.vinegarhq.Sober/data/sober/kittenware-mcp"
+    }
+  }
+}
+```
+
+It currently exposes these tools:
+
+- `list_scripts`, `read_script`, `write_script`, `create_script`, `delete_script`
+- `execute_script` (pass source with `script` or a file with `name`)
+- `list_tabs` (reads from `settings/tabs.json`)
+
+The bridge talks to the running instance over its local control socket using the token in `control.json`. File access is limited to `Scripts/`, but it can execute code in the game, so treat MCP access the same as local code execution.
+
+## Building from source
+
+You need Linux x86_64 and these dependencies:
+
+- `cmake`, `gcc`/`g++` with C++20 support, `pkg-config`
+- `dbus-1` (`libdbus-1-dev` on Debian, `dbus` on Arch)
+- `wayland-client` (`libwayland-dev` on Debian, `wayland` on Arch)
+- `SDL3` (`sdl3` on Arch, `libsdl3-dev` on newer Debian/Ubuntu)
+- `libcurl` (`libcurl4-openssl-dev` on Debian, `curl` on Arch)
+- `libzstd` (`libzstd-dev` on Debian, `zstd` on Arch)
+
+SDL3 is only linked by the `kittenware-ui` app. The module itself does not link SDL3. Sober's Flatpak runtime (`org.gnome.Platform//51`) provides `libwayland-client.so.0`.
+
+Build manually if you prefer:
+
+```bash
+cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+```
+
+The build also downloads Tovek, the decompiler used by `decompile()`. Its license is installed next to the binaries.
+
+## License
+
+kittenware is released under the MIT License. See [LICENSE](LICENSE) for the full text. Do whatever you want with it, just keep the license text around. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

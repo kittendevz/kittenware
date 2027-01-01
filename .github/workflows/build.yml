@@ -1,0 +1,22 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux-build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Bootstrap container
+        run: pacman -Syu --noconfirm --needed git nodejs
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          pacman -S --noconfirm --needed \
+            base-devel cmake pkgconf dbus wayland sdl3 curl zstd
+      - name: Configure
+        run: cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
