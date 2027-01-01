@@ -154,6 +154,8 @@ cmake --build build -j$(nproc)
 
 The build also downloads Tovek, the decompiler used by `decompile()`. Its license is installed next to the binaries.
 
+See [docs/OFFSETS.md](docs/OFFSETS.md) for the files and checks involved when updating for a new Roblox build.
+
 ## License
 
 kittenware is released under the MIT License. See [LICENSE](LICENSE) for the full text. Do whatever you want with it, just keep the license text around. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
