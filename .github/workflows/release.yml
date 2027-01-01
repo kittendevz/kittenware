@@ -33,7 +33,7 @@ jobs:
           mkdir -p "dist/${PKG}/assets"
           cp build/libroblox_module.so build/kittenware-ui build/kittenware-mcp build/decompiler-linux build/Tovek-LICENSE.txt "dist/${PKG}/"
           cp install.sh sober-launch.sh kittenware.desktop README.md LICENSE THIRD_PARTY_NOTICES.md "dist/${PKG}/"
-          cp assets/kittenware.png "dist/${PKG}/assets/"
+          cp assets/kittenware*.png "dist/${PKG}/assets/"
           chmod +x "dist/${PKG}/install.sh" "dist/${PKG}/sober-launch.sh"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
           (cd dist && sha256sum "${PKG}.tar.gz" > SHA256SUMS.txt)

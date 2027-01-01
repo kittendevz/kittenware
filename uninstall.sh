@@ -5,7 +5,8 @@ readonly app_id="org.vinegarhq.Sober"
 dest_dir="${HOME}/.var/app/${app_id}/data/sober"
 data_dir="${HOME}/.var/app/${app_id}/data/kittenware"
 applications_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/applications"
-icons_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor/512x512/apps"
+icons_root="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor"
+pixmaps_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/pixmaps"
 bin_dir="${HOME}/.local/bin"
 
 purge=0
@@ -37,7 +38,12 @@ rm -f \
     "${dest_dir}/LICENSE" \
     "${dest_dir}/THIRD_PARTY_NOTICES.md" \
     "${applications_dir}/kittenware.desktop" \
-    "${icons_dir}/kittenware.png" \
+    "${icons_root}/48x48/apps/kittenware.png" \
+    "${icons_root}/64x64/apps/kittenware.png" \
+    "${icons_root}/128x128/apps/kittenware.png" \
+    "${icons_root}/256x256/apps/kittenware.png" \
+    "${icons_root}/512x512/apps/kittenware.png" \
+    "${pixmaps_dir}/kittenware.png" \
     "${bin_dir}/kittenware"
 
 if [[ "${purge}" == "1" ]]; then
