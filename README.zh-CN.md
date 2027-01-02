@@ -36,10 +36,10 @@ kittenware 是一个通过 Sober 在 Linux 上运行 Roblox Android 的 Roblox �
 2. 模块会等待 `libroblox.so`，检查它的 build ID，然后为这个 Roblox 版本绑定偏移槽位。如果 build ID 不匹配，模块会记录不匹配信息并直接停止，不会硬着头皮启动执行器。没必要假装它能跑。
 3. Roblox 准备好以后，模块会 Hook 任务调度器，创建一个用于执行脚本的 Lua 线程，并搭建自定义的 Luau 环境。`loadstring`、`getgenv`、`fireclickdetector`、`Drawing.new` 以及其他 sUNC API 都来自这个环境。
 4. 当你在编辑器里点击 Execute 时，脚本会通过本地 UI socket 从界面发送到模块。模块会编译脚本并把它排进执行线程，然后在游戏里运行，前提是游戏配合。
-5. 模块还会启动一个本地回环控制服务器，连接信息写在 `control.json` 里。`kittenware-mcp` 就是通过它来让 AI 客户端执行脚本的。
+5. 模块还会启动一个本地回环控制服务器，并把实例注册到小猫数据目录的 `instances/` 里。`kittenware-mcp` 就是通过它来让 AI 客户端执行脚本的。
 6. `decompile()` 和 saveinstance 会使用本地按需启动的 Tovek 反编译器服务器。Tovek 会在构建过程中下载，并安装到模块旁边。
 
-脚本编辑器本身并不绑定某个特定实例。因为目前只支持一个运行中的实例，点击 Execute 就是直接把脚本排进本地模块。
+编辑器是共享的，但每个运行中的模块都有自己的实例记录、界面 socket 和控制端口。同时运行多个实例时，可以用 OPTIONS 旁边的 Instance 选择器决定 Execute 和 Restart Sober 作用于哪个模块。选择器会显示每个实例上报的账号、place id 和 PID。
 
 ## 安装
 
@@ -84,13 +84,19 @@ kittenware
 
 也可以点击桌面上的 **kittenware** 图标。如果你直接在仓库里运行，`./sober-launch.sh` 效果一样。
 
-**OPTIONS** 菜单里有功能开关、Open logs、Copy diagnostics 和更新检查。有新的发布版本时会显示 Install update 按钮，点击后会下载发布包、校验 SHA-256 并替换已安装的运行文件。在你点击之前不会下载或安装任何东西。启动器和桌面入口保持不变，安装完成后需要重启 Sober 才能使用新模块。OPTIONS 菜单还提供 Switch to main 和 Switch to dev 按钮，可以在最新正式版和滚动开发版之间切换；另外还有 Restart Sober 按钮，可以重启 Sober 和界面。
+**OPTIONS** 菜单里有功能开关、Open logs、Copy diagnostics 和更新检查。有新的发布版本时会显示 Install update 按钮，点击后会下载发布包、校验 SHA-256 并替换已安装的运行文件。在你点击之前不会下载或安装任何东西。启动器和桌面入口保持不变，安装完成后需要重启 Sober 才能使用新模块。OPTIONS 菜单还提供 Switch to main 和 Switch to dev 按钮，可以在最新正式版和滚动开发版之间切换；另外还有 Restart Sober 按钮，可以重启 Sober 和界面。Restart Sober 只作用于当前选中的实例。
 
 你也可以直接通过 Flatpak 启动并预加载模块：
 
 ```bash
 flatpak run --env=LD_PRELOAD=/var/data/sober/libroblox_module.so org.vinegarhq.Sober
 ```
+
+### 多实例
+
+每个运行中的小猫模块都会在 `instances/` 下注册自己的实例 id、界面 socket 和控制入口。界面窗口只有一个，会连接到当前选中的实例；OPTIONS 旁边的 Instance 选择器可以在运行中的实例之间切换，并显示账号名、place id 和 PID。Execute 和 Restart Sober 都会作用于当前选中的实例。
+
+由于 Sober 默认限制多开，小猫启动器目前仍然只启动一个 Sober 实例。如果你自己启动额外实例，请让它们共用同一个小猫数据目录，这样它们才会一起出现在选择器里。使用独立配置目录时，请为每个实例一致地设置 `KITTENWARE_DATA_DIR` 或 `XDG_DATA_HOME`。
 
 如果确实需要，`Injector/fd_launch.c` 里还有一个很小的备用启动器：
 
@@ -106,7 +112,7 @@ gcc -O2 Injector/fd_launch.c -o fd_launch
 - `Workspace/`：工作区和反编译输出
 - `autoexec/`：自动执行的脚本
 - `settings/`：保存的标签页 (`tabs.json`)、saveinstance 设置和功能开关
-- `control.json`：当前运行实例的控制连接信息
+- `instances/`：每个运行实例一条记录，包含 socket、控制端口、账号、place id 和 PID
 
 编辑时，标签页和内容会自动保存到 `settings/tabs.json`，下次打开界面时恢复。如果你删除 `settings/`，执行器就会忘掉所有东西，包括你的标签页。后果自负。
 
@@ -114,16 +120,18 @@ gcc -O2 Injector/fd_launch.c -o fd_launch
 
 kittenware 自带 MCP 服务器 `kittenware-mcp`。大多数执行器只负责运行脚本，自动化都交给外部工具，所以在这个领域里内置 MCP 还算是比较新的做法。
 
-它是一个很小的 stdio 服务器，可以让 AI 客户端读取和管理 `Scripts/` 里的文件、查看已保存的标签页，并在运行中的实例里执行脚本。它通过 `control.json` 里的 token 访问本地回环控制服务器，除非你的 MCP 客户端主动启动它，否则它什么也不会做。
+它是一个很小的 stdio 服务器，可以让 AI 客户端读取和管理 `Scripts/` 里的文件、查看已保存的标签页，并在运行中的实例里执行脚本。它通过 `instances/` 里的 token 访问各实例的本地回环控制服务器，除非你的 MCP 客户端主动启动它，否则它什么也不会做。
 
 目前提供的工具：
 
 - `list_scripts`、`read_script`、`write_script`、`create_script`、`delete_script`
 - `search_scripts`：在 `Scripts/` 中搜索文本
 - `rename_script`：重命名脚本并更新保存的标签页
-- `get_status`、`ping`：检查已注册实例和控制服务器状态
+- `list_instances`：列出运行中的实例并标出当前选中的实例
+- `select_instance`：通过实例 id、唯一 id 前缀、用户名、place id 或 job id 选择默认目标
+- `get_status`、`ping`：检查当前选中或指定的实例及其控制服务器状态
 - `read_logs`：查看 `Logs.log` 的最新内容
-- `execute_script`：通过 `script` 传源码，或者通过 `name` 指定脚本文件；设置 `capture_result` 可等待执行结果并附带新的日志行
+- `execute_script`：通过 `script` 传源码，或者通过 `name` 指定脚本文件；设置 `capture_result` 可等待执行结果并附带新的日志行；也可以传 `instance` 指定目标实例
 - `screenshot`：默认截取 Sober 窗口，即使它没有获得焦点；也支持 `active`、`screen` 和 `full`；保存到 `Workspace/screenshots`
 - `list_tabs`：读取 `settings/tabs.json`
 

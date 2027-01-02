@@ -1,6 +1,7 @@
 #include "port/standalone_ui.hpp"
 
 #include "port/clipboard.hpp"
+#include "port/instance_registry.hpp"
 #include "port/paths.hpp"
 #include "port/ui_ipc.hpp"
 
@@ -66,6 +67,8 @@ std::deque<uint8_t> g_windowCommands;
 std::deque<std::string> g_openFiles;
 std::deque<std::string> g_openUrls;
 std::atomic<bool> g_restartRequested{false};
+bool g_switchInstanceDirty = false;
+std::string g_switchInstance;
 
 std::mutex g_clipMu;
 std::string g_clipPending;
@@ -83,6 +86,7 @@ std::string g_initError;
 std::thread g_thread;
 bool g_threadStarted = false;
 int g_serverFd = -1;
+std::string g_socketPath;
 
 void SetError(const std::string& error)
 {
@@ -484,6 +488,20 @@ void UiThread()
                 }
                 if (g_restartRequested.exchange(false, std::memory_order_acq_rel))
                     AppendMessage(outBuffer, ipc::MsgType::Restart, nullptr, 0);
+                std::string switchTarget;
+                if (g_switchInstanceDirty)
+                {
+                    switchTarget = g_switchInstance;
+                    g_switchInstance.clear();
+                    g_switchInstanceDirty = false;
+                }
+                else
+                {
+                    switchTarget.clear();
+                }
+                if (!switchTarget.empty() && switchTarget.size() <= 128)
+                    AppendMessage(outBuffer, ipc::MsgType::SwitchInstance, switchTarget.data(),
+                                  static_cast<uint32_t>(switchTarget.size()));
             }
             if (ok)
             {
@@ -585,6 +603,11 @@ void UiThread()
         ::close(g_serverFd);
         g_serverFd = -1;
     }
+    if (!g_socketPath.empty())
+    {
+        ::unlink(g_socketPath.c_str());
+        g_socketPath.clear();
+    }
     g_running.store(false, std::memory_order_release);
 }
 } // namespace
@@ -606,7 +629,8 @@ bool start(std::string* error)
 
     const std::string dir = ::kw::port::data_dir();
     ::kw::port::make_dirs(dir);
-    const std::string path = dir + "/ui.sock";
+    const std::string path =
+        ::kw::port::instance_registry::UiSocketPath(dir, ::kw::port::instance_registry::CurrentInstanceId());
     struct sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
     if (path.size() >= sizeof(addr.sun_path))
@@ -651,6 +675,7 @@ bool start(std::string* error)
         return false;
     }
     g_serverFd = fd;
+    g_socketPath = path;
     g_threadStarted = true;
     g_thread = std::thread(UiThread);
     g_initCv.wait_for(lock, std::chrono::seconds(2), [] { return g_initDone; });

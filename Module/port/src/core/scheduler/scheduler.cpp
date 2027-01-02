@@ -1141,6 +1141,15 @@ static bool InitializeGame()
 
 static bool ExecuteGameImpl()
 {
+    {
+        static auto lastSessionRefresh = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        if (now - lastSessionRefresh >= std::chrono::seconds(2))
+        {
+            lastSessionRefresh = now;
+            RefreshInstanceSessionInfo(Shared::ExploitThread);
+        }
+    }
     g_StepPhase.store("DrainExecutionQueue", std::memory_order_release);
     DrainExecutionQueue(Shared::ExploitThread);
 

@@ -1,4 +1,5 @@
 #include "screenshot.hpp"
+#include "port/instance_registry.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -201,17 +202,29 @@ bool SendExact(int fd, const void* buf, size_t len)
 struct InstanceInfo
 {
     std::string id;
+    std::string uiSocket;
     std::string token;
     std::string jobId;
     std::string username;
     std::string version;
     uint32_t pid = 0;
+    uint32_t hostPid = 0;
     uint16_t port = 0;
     uint64_t placeId = 0;
     uint64_t createdMs = 0;
+    uint64_t lastSeenMs = 0;
 };
 
-bool LoadInstance(InstanceInfo& out)
+std::string g_selectedInstanceId;
+
+std::string LowerCopy(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+bool LoadLegacyInstance(InstanceInfo& out)
 {
     std::string content;
     if (!ReadWholeFile(ControlFile(), content))
@@ -222,17 +235,34 @@ bool LoadInstance(InstanceInfo& out)
         if (!j.is_object())
             return false;
         InstanceInfo info;
+        info.id = j.value("id", std::string{});
+        info.uiSocket = j.value("ui_socket", std::string{});
         info.token = j.value("token", std::string{});
         info.jobId = j.value("job_id", std::string{});
         info.username = j.value("username", std::string{});
         info.version = j.value("version", std::string{});
         info.pid = j.value("pid", 0u);
+        info.hostPid = j.value("host_pid", 0u);
         info.port = static_cast<uint16_t>(j.value("port", 0));
-        info.placeId = std::strtoull(j.value("place_id", std::string{"0"}).c_str(), nullptr, 10);
-        info.createdMs = std::strtoull(j.value("created_ms", std::string{"0"}).c_str(), nullptr, 10);
+        auto parseU64 = [&](const char* key, uint64_t& value)
+        {
+            if (!j.contains(key))
+                return;
+            if (j[key].is_string())
+                value = std::strtoull(j[key].get<std::string>().c_str(), nullptr, 10);
+            else if (j[key].is_number_unsigned())
+                value = j[key].get<uint64_t>();
+        };
+        parseU64("place_id", info.placeId);
+        parseU64("created_ms", info.createdMs);
+        parseU64("last_seen_ms", info.lastSeenMs);
+        if (j.contains("last_seen_ms") &&
+            (info.lastSeenMs == 0 || info.lastSeenMs + 10000 < ::kw::port::instance_registry::NowMs()))
+            return false;
         if (info.port == 0 || info.token.size() != kTokenLength)
             return false;
-        info.id = std::to_string(info.pid);
+        if (!::kw::port::instance_registry::ValidId(info.id))
+            info.id = std::to_string(info.pid);
         out = std::move(info);
         return true;
     }
@@ -240,6 +270,153 @@ bool LoadInstance(InstanceInfo& out)
     {
         return false;
     }
+}
+
+std::vector<InstanceInfo> LoadInstances()
+{
+    std::vector<InstanceInfo> result;
+    for (const auto& record : ::kw::port::instance_registry::List(DataDir(), 10000))
+    {
+        if (record.port == 0 || record.token.size() != kTokenLength)
+            continue;
+        InstanceInfo info;
+        info.id = record.id;
+        info.uiSocket = record.uiSocket;
+        info.token = record.token;
+        info.jobId = record.jobId;
+        info.username = record.username;
+        info.version = record.version;
+        info.pid = record.pid;
+        info.hostPid = record.hostPid;
+        info.port = record.port;
+        info.placeId = record.placeId;
+        info.createdMs = record.createdMs;
+        info.lastSeenMs = record.lastSeenMs;
+        result.push_back(std::move(info));
+    }
+    if (result.empty())
+    {
+        InstanceInfo legacy;
+        if (LoadLegacyInstance(legacy))
+            result.push_back(std::move(legacy));
+    }
+    return result;
+}
+
+bool InstanceMatchesQuery(const InstanceInfo& info, const std::string& query)
+{
+    if (query.empty())
+        return false;
+    if (info.id == query)
+        return true;
+    if (query.size() >= 2 && info.id.size() > query.size() && info.id.compare(0, query.size(), query) == 0)
+        return true;
+    if (!info.username.empty() && LowerCopy(info.username) == LowerCopy(query))
+        return true;
+    if (info.placeId != 0 && std::to_string(info.placeId) == query)
+        return true;
+    if (!info.jobId.empty() && info.jobId == query)
+        return true;
+    return false;
+}
+
+bool MatchInstance(const std::vector<InstanceInfo>& instances, const std::string& query, InstanceInfo& out,
+                   std::string& error)
+{
+    if (instances.empty())
+    {
+        error = "No running kittenware instance found in " +
+                ::kw::port::instance_registry::InstancesDir(DataDir()).string();
+        return false;
+    }
+    if (query.empty())
+    {
+        error = "Missing instance id";
+        return false;
+    }
+    std::vector<const InstanceInfo*> matches;
+    for (const auto& info : instances)
+        if (InstanceMatchesQuery(info, query))
+            matches.push_back(&info);
+    if (matches.empty())
+    {
+        error = "No running kittenware instance matches '" + query + "'";
+        return false;
+    }
+    if (matches.size() > 1)
+    {
+        error = "Instance '" + query + "' is ambiguous; use an instance id from list_instances";
+        return false;
+    }
+    out = *matches.front();
+    return true;
+}
+
+bool ResolveInstance(const std::vector<InstanceInfo>& instances, const json& args, InstanceInfo& out,
+                     std::string& error)
+{
+    const std::string query = args.value("instance", std::string{});
+    if (!query.empty())
+        return MatchInstance(instances, query, out, error);
+    if (instances.empty())
+    {
+        error = "No running kittenware instance found in " +
+                ::kw::port::instance_registry::InstancesDir(DataDir()).string();
+        return false;
+    }
+    if (!g_selectedInstanceId.empty())
+    {
+        for (const auto& info : instances)
+        {
+            if (info.id == g_selectedInstanceId)
+            {
+                out = info;
+                return true;
+            }
+        }
+    }
+    const char* envId = std::getenv("KITTENWARE_INSTANCE_ID");
+    if (envId && *envId && g_selectedInstanceId.empty())
+    {
+        for (const auto& info : instances)
+        {
+            if (info.id == envId)
+            {
+                g_selectedInstanceId = info.id;
+                out = info;
+                return true;
+            }
+        }
+    }
+    g_selectedInstanceId = instances.front().id;
+    out = instances.front();
+    return true;
+}
+
+std::string CurrentSelectedInstanceId(const std::vector<InstanceInfo>& instances)
+{
+    if (instances.empty())
+    {
+        g_selectedInstanceId.clear();
+        return {};
+    }
+    for (const auto& info : instances)
+        if (info.id == g_selectedInstanceId)
+            return g_selectedInstanceId;
+    const char* envId = std::getenv("KITTENWARE_INSTANCE_ID");
+    if (envId && *envId)
+    {
+        for (const auto& info : instances)
+        {
+            if (info.id == envId)
+            {
+                g_selectedInstanceId = info.id;
+                return g_selectedInstanceId;
+            }
+        }
+    }
+    g_selectedInstanceId = instances.front().id;
+    return g_selectedInstanceId;
 }
 
 bool ControlRequest(const InstanceInfo& inst, uint32_t command, const std::string& payload, uint64_t requestId,
@@ -474,9 +651,10 @@ json ToolDefinitions()
         props["script"] = prop("string", "Lua source to execute");
         props["name"] = prop("string", "Script filename from Scripts/ to execute");
         props["capture_result"] = prop("boolean", "Wait for the execution result and include newly written log lines");
+        props["instance"] = prop("string", "Instance id, unique id prefix, username, place id, or job id. Defaults to the selected instance");
         schema["properties"] = props;
         addTool("execute_script",
-                "Execute Lua source (or a named script file) in the running kittenware instance. Set capture_result to wait for the execution result and capture new log lines.",
+                "Execute Lua source (or a named script file) in a running kittenware instance. Targets the selected instance unless instance is provided. Set capture_result to wait for the execution result and capture new log lines.",
                 schema);
     }
     {
@@ -487,8 +665,36 @@ json ToolDefinitions()
         schema["properties"] = props;
         addTool("list_tabs", "List saved editor tabs and the active tab from settings/tabs.json.", schema);
     }
-    addTool("get_status", "Get the registered instance details and whether the control server is reachable.", noArgs());
-    addTool("ping", "Ping the running kittenware instance's control server.", noArgs());
+    addTool("list_instances", "List live kittenware instances and show which one is currently selected for MCP tools.", noArgs());
+    {
+        json schema = json::object();
+        schema["type"] = "object";
+        json props = json::object();
+        props["instance"] = prop("string", "Instance id, unique id prefix, username, place id, or job id");
+        schema["properties"] = props;
+        schema["required"] = json::array({"instance"});
+        addTool("select_instance",
+                "Select the running kittenware instance that execute_script, get_status, and ping use by default.",
+                schema);
+    }
+    {
+        json schema = json::object();
+        schema["type"] = "object";
+        json props = json::object();
+        props["instance"] = prop("string", "Optional instance id, unique prefix, username, place id, or job id");
+        schema["properties"] = props;
+        addTool("get_status",
+                "Get details for the selected or specified kittenware instance and whether its control server is reachable.",
+                schema);
+    }
+    {
+        json schema = json::object();
+        schema["type"] = "object";
+        json props = json::object();
+        props["instance"] = prop("string", "Optional instance id, unique prefix, username, place id, or job id");
+        schema["properties"] = props;
+        addTool("ping", "Ping the selected or specified kittenware instance's control server.", schema);
+    }
     {
         json schema = json::object();
         schema["type"] = "object";
@@ -626,9 +832,11 @@ json CallTool(const std::string& name, const json& args)
             if (source.size() > kMaxPayloadBytes)
                 return MakeErrorResult("Script exceeds 8 MB limit");
 
+            const auto instances = LoadInstances();
             InstanceInfo inst;
-            if (!LoadInstance(inst))
-                return MakeErrorResult("No running kittenware instance found in " + ControlFile().string());
+            std::string resolveError;
+            if (!ResolveInstance(instances, args, inst, resolveError))
+                return MakeErrorResult(resolveError);
 
             const bool capture = args.value("capture_result", false);
             const uintmax_t logOffset = capture ? CurrentLogSize() : 0;
@@ -640,6 +848,8 @@ json CallTool(const std::string& name, const json& args)
                 return MakeErrorResult(message);
             json out = json::object();
             out["ok"] = status == 0 || status == 2;
+            out["id"] = inst.id;
+            out["username"] = inst.username;
             out["pid"] = inst.pid;
             out["place_id"] = std::to_string(inst.placeId);
             out["job_id"] = inst.jobId;
@@ -653,26 +863,80 @@ json CallTool(const std::string& name, const json& args)
             }
             return MakeTextResult(out.dump(2), status != 0 && status != 2);
         }
+        if (name == "list_instances")
+        {
+            const auto instances = LoadInstances();
+            const std::string selected = CurrentSelectedInstanceId(instances);
+            json out = json::object();
+            out["selected"] = selected.empty() ? json(nullptr) : json(selected);
+            out["count"] = instances.size();
+            out["instances"] = json::array();
+            for (const auto& info : instances)
+            {
+                json item = json::object();
+                item["id"] = info.id;
+                item["selected"] = info.id == selected;
+                item["pid"] = info.pid;
+                item["host_pid"] = info.hostPid;
+                item["username"] = info.username;
+                item["place_id"] = std::to_string(info.placeId);
+                item["job_id"] = info.jobId;
+                item["version"] = info.version;
+                item["port"] = info.port;
+                item["created_ms"] = std::to_string(info.createdMs);
+                item["last_seen_ms"] = std::to_string(info.lastSeenMs);
+                out["instances"].push_back(std::move(item));
+            }
+            return MakeTextResult(out.dump(2));
+        }
+        if (name == "select_instance")
+        {
+            const auto instances = LoadInstances();
+            const std::string query = args.value("instance", std::string{});
+            InstanceInfo inst;
+            std::string error;
+            if (!MatchInstance(instances, query, inst, error))
+                return MakeErrorResult(error);
+            g_selectedInstanceId = inst.id;
+            json out = json::object();
+            out["ok"] = true;
+            out["selected"] = inst.id;
+            out["id"] = inst.id;
+            out["username"] = inst.username;
+            out["pid"] = inst.pid;
+            out["place_id"] = std::to_string(inst.placeId);
+            out["job_id"] = inst.jobId;
+            return MakeTextResult(out.dump(2));
+        }
         if (name == "get_status")
         {
             json out = json::object();
             out["control_file"] = ControlFile().string();
-            InstanceInfo inst;
-            if (!LoadInstance(inst))
+            out["instances_dir"] = ::kw::port::instance_registry::InstancesDir(DataDir()).string();
+            const auto instances = LoadInstances();
+            const bool explicitInstance = !args.value("instance", std::string{}).empty();
+            if (instances.empty() && !explicitInstance)
             {
                 out["running"] = false;
                 out["reachable"] = false;
                 return MakeTextResult(out.dump(2));
             }
+            InstanceInfo inst;
+            std::string resolveError;
+            if (!ResolveInstance(instances, args, inst, resolveError))
+                return MakeErrorResult(resolveError);
             out["running"] = true;
             out["id"] = inst.id;
             out["pid"] = inst.pid;
+            out["host_pid"] = inst.hostPid;
             out["port"] = inst.port;
             out["version"] = inst.version;
             out["username"] = inst.username;
             out["place_id"] = std::to_string(inst.placeId);
             out["job_id"] = inst.jobId;
             out["created_ms"] = std::to_string(inst.createdMs);
+            out["last_seen_ms"] = std::to_string(inst.lastSeenMs);
+            out["instance_count"] = instances.size();
             uint32_t status = 0;
             std::string message;
             const bool ok = ControlRequest(inst, kCommandPing, "", NextRequestId(), status, message);
@@ -683,17 +947,21 @@ json CallTool(const std::string& name, const json& args)
         }
         if (name == "ping")
         {
+            const auto instances = LoadInstances();
             InstanceInfo inst;
-            if (!LoadInstance(inst))
-                return MakeErrorResult("No running kittenware instance found in " + ControlFile().string());
+            std::string resolveError;
+            if (!ResolveInstance(instances, args, inst, resolveError))
+                return MakeErrorResult(resolveError);
             uint32_t status = 0;
             std::string message;
             const bool ok = ControlRequest(inst, kCommandPing, "", NextRequestId(), status, message);
             json out = json::object();
             out["ok"] = ok && status == 0;
+            out["id"] = inst.id;
             out["status"] = ok ? StatusName(status) : "failed";
             out["message"] = message;
             out["pid"] = inst.pid;
+            out["host_pid"] = inst.hostPid;
             out["place_id"] = std::to_string(inst.placeId);
             out["job_id"] = inst.jobId;
             return MakeTextResult(out.dump(2), !(ok && status == 0));

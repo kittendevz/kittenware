@@ -4,6 +4,7 @@
 #include "core/module_info.hpp"
 #include "core/scheduler/scheduler.hpp"
 #include "port/paths.hpp"
+#include "port/instance_registry.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -23,6 +24,7 @@
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#include <cstdlib>
 
 namespace ControlServer
 {
@@ -67,10 +69,38 @@ bool WriteControlFileLocked()
     if (!::kw::port::make_dirs(dir))
         return false;
 
+    const std::string instanceId = ::kw::port::instance_registry::CurrentInstanceId();
+    const std::string uiSocket = ::kw::port::instance_registry::UiSocketPath(dir, instanceId);
+    const uint64_t now = ::kw::port::instance_registry::NowMs();
+
+    ::kw::port::instance_registry::Instance instance;
+    instance.id = instanceId;
+    instance.uiSocket = uiSocket;
+    instance.token = g_state.token;
+    instance.version = ProductInfo::Version;
+    instance.username = g_state.username;
+    instance.jobId = g_state.jobId;
+    instance.pid = static_cast<uint32_t>(::getpid());
+    if (const char* hostPidEnv = std::getenv("KITTENWARE_SOBER_PID"); hostPidEnv && *hostPidEnv)
+    {
+        const long parsed = std::strtol(hostPidEnv, nullptr, 10);
+        if (parsed > 1 && parsed <= 0xFFFFFFFFl)
+            instance.hostPid = static_cast<uint32_t>(parsed);
+    }
+    instance.port = static_cast<uint16_t>(g_state.port);
+    instance.placeId = g_state.placeId;
+    instance.createdMs = g_state.createdMs;
+    instance.lastSeenMs = now;
+    const bool registryOk = ::kw::port::instance_registry::Write(dir, instance);
+
     nlohmann::json j;
+    j["id"] = instanceId;
+    j["ui_socket"] = uiSocket;
+    j["last_seen_ms"] = std::to_string(now);
     j["token"] = g_state.token;
     j["port"] = g_state.port;
     j["pid"] = static_cast<uint32_t>(::getpid());
+    j["host_pid"] = instance.hostPid;
     j["version"] = ProductInfo::Version;
     j["created_ms"] = std::to_string(g_state.createdMs);
     j["username"] = g_state.username;
@@ -78,26 +108,32 @@ bool WriteControlFileLocked()
     j["job_id"] = g_state.jobId;
 
     const std::string path = ::kw::port::data_path("control.json");
-    const std::string tempPath = path + ".tmp";
+    const std::string tempPath = path + ".tmp." + instanceId + "." + std::to_string(::getpid());
     const std::string dumped = j.dump(2);
     const int fd = ::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0)
-        return false;
-    size_t offset = 0;
-    while (offset < dumped.size())
+    bool legacyOk = false;
+    if (fd >= 0)
     {
-        const ssize_t wrote = ::write(fd, dumped.data() + offset, dumped.size() - offset);
-        if (wrote <= 0)
+        size_t offset = 0;
+        bool wroteAll = true;
+        while (offset < dumped.size())
         {
-            ::close(fd);
-            ::unlink(tempPath.c_str());
-            return false;
+            const ssize_t wrote = ::write(fd, dumped.data() + offset, dumped.size() - offset);
+            if (wrote <= 0)
+            {
+                wroteAll = false;
+                break;
+            }
+            offset += static_cast<size_t>(wrote);
         }
-        offset += static_cast<size_t>(wrote);
+        ::fchmod(fd, 0600);
+        ::close(fd);
+        if (wroteAll)
+            legacyOk = ::rename(tempPath.c_str(), path.c_str()) == 0;
+        else
+            ::unlink(tempPath.c_str());
     }
-    ::fchmod(fd, 0600);
-    ::close(fd);
-    return ::rename(tempPath.c_str(), path.c_str()) == 0;
+    return registryOk && legacyOk;
 }
 
 bool ReadExact(int fd, void* buffer, size_t size)
@@ -351,13 +387,39 @@ void Initialize()
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
             .count());
     WriteControlFileLocked();
+    static bool cleanupRegistered = false;
+    if (!cleanupRegistered)
+    {
+        cleanupRegistered = true;
+        std::atexit([]()
+        {
+            const std::string& dir = ::kw::port::data_dir();
+            const std::string& id = ::kw::port::instance_registry::CurrentInstanceId();
+            ::kw::port::instance_registry::Remove(dir, id);
+            ::unlink(::kw::port::instance_registry::UiSocketPath(dir, id).c_str());
+        });
+    }
     std::thread(ServerThread, listenFd, g_state.token).detach();
+    std::thread(
+        []()
+        {
+            for (;;)
+            {
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+                std::lock_guard<std::mutex> lock(g_state.mutex);
+                if (g_state.port != 0)
+                    WriteControlFileLocked();
+            }
+        })
+        .detach();
     LOGF("Control", "Listening on 127.0.0.1:%u", g_state.port);
 }
 
 void UpdateSession(const std::string& username, uint64_t placeId, const std::string& jobId)
 {
     std::lock_guard<std::mutex> lock(g_state.mutex);
+    if (g_state.username == username && g_state.placeId == placeId && g_state.jobId == jobId)
+        return;
     g_state.username = username;
     g_state.placeId = placeId;
     g_state.jobId = jobId;

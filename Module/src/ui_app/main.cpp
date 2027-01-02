@@ -1,3 +1,4 @@
+#include "port/instance_registry.hpp"
 #include "port/keymap.hpp"
 #include "port/ui_ipc.hpp"
 #include "renderer/ui/logo_data.hpp"
@@ -16,6 +17,8 @@
 #include <fstream>
 #include <poll.h>
 #include <map>
+#include <set>
+#include <sstream>
 #include <string>
 #include <csignal>
 #include <sys/file.h>
@@ -140,20 +143,26 @@ bool ProcessAlive(pid_t pid)
     return true;
 }
 
-bool ProcessInSoberCgroup(pid_t pid)
+bool ReadProcFile(const std::string& path, std::string& out)
 {
-    std::ifstream in("/proc/" + std::to_string(pid) + "/cgroup");
-    std::string line;
-    while (std::getline(in, line))
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return false;
+    char buffer[4096];
+    out.clear();
+    while (in)
     {
-        if (line.find("org.vinegarhq.Sober") != std::string::npos &&
-            line.find("app-flatpak-") != std::string::npos)
-            return true;
+        in.read(buffer, sizeof(buffer));
+        const std::streamsize n = in.gcount();
+        if (n > 0)
+            out.append(buffer, static_cast<size_t>(n));
+        if (out.size() > 1024 * 1024)
+            break;
     }
-    return false;
+    return !out.empty();
 }
 
-std::vector<pid_t> FindSoberProcesses()
+std::vector<pid_t> ListProcPids()
 {
     std::vector<pid_t> pids;
     std::error_code ec;
@@ -166,12 +175,169 @@ std::vector<pid_t> FindSoberProcesses()
                                          [](unsigned char c) { return std::isdigit(c) != 0; }))
             continue;
         const pid_t pid = static_cast<pid_t>(std::strtol(name.c_str(), nullptr, 10));
-        if (pid <= 1 || pid == ::getpid() || !ProcessAlive(pid))
-            continue;
-        if (ProcessInSoberCgroup(pid))
+        if (pid > 1 && pid != ::getpid() && ProcessAlive(pid))
             pids.push_back(pid);
     }
     return pids;
+}
+
+pid_t ReadParentPid(pid_t pid)
+{
+    std::ifstream in("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    if (!in || !std::getline(in, line))
+        return 0;
+    const size_t close = line.rfind(')');
+    if (close == std::string::npos)
+        return 0;
+    std::istringstream rest(line.substr(close + 1));
+    char state = 0;
+    pid_t ppid = 0;
+    if (!(rest >> state >> ppid) || ppid < 0)
+        return 0;
+    return ppid;
+}
+
+bool IsDescendantOrSelf(pid_t pid, pid_t ancestor)
+{
+    for (int depth = 0; depth < 64 && pid > 1; ++depth)
+    {
+        if (pid == ancestor)
+            return true;
+        const pid_t parent = ReadParentPid(pid);
+        if (parent == pid)
+            break;
+        pid = parent;
+    }
+    return false;
+}
+
+std::string ReadSoberCgroup(pid_t pid)
+{
+    std::string cgroup;
+    if (!ReadProcFile("/proc/" + std::to_string(pid) + "/cgroup", cgroup))
+        return {};
+    if (cgroup.find("org.vinegarhq.Sober") == std::string::npos ||
+        cgroup.find("app-flatpak-") == std::string::npos)
+        return {};
+    return cgroup;
+}
+
+bool ProcessHasInstanceId(pid_t pid, const std::string& instanceId)
+{
+    if (instanceId.empty())
+        return false;
+    std::string environ;
+    if (!ReadProcFile("/proc/" + std::to_string(pid) + "/environ", environ))
+        return false;
+    const std::string needle = "KITTENWARE_INSTANCE_ID=" + instanceId;
+    size_t pos = 0;
+    while ((pos = environ.find(needle, pos)) != std::string::npos)
+    {
+        const bool starts = pos == 0 || environ[pos - 1] == '\0';
+        const size_t end = pos + needle.size();
+        const bool ends = end == environ.size() || environ[end] == '\0';
+        if (starts && ends)
+            return true;
+        pos = end;
+    }
+    return false;
+}
+
+std::vector<pid_t> FindProcessesInCgroups(const std::set<std::string>& cgroups)
+{
+    std::vector<pid_t> pids;
+    if (cgroups.empty())
+        return pids;
+    for (pid_t pid : ListProcPids())
+    {
+        std::string cgroup;
+        if (!ReadProcFile("/proc/" + std::to_string(pid) + "/cgroup", cgroup))
+            continue;
+        if (cgroups.find(cgroup) != cgroups.end())
+            pids.push_back(pid);
+    }
+    return pids;
+}
+
+std::set<std::string> AllSoberCgroups()
+{
+    std::set<std::string> cgroups;
+    for (pid_t pid : ListProcPids())
+    {
+        const std::string cgroup = ReadSoberCgroup(pid);
+        if (!cgroup.empty())
+            cgroups.insert(cgroup);
+    }
+    return cgroups;
+}
+
+std::vector<pid_t> FindSoberProcesses()
+{
+    return FindProcessesInCgroups(AllSoberCgroups());
+}
+
+struct RestartTarget
+{
+    bool targeted = false;
+    std::set<std::string> cgroups;
+};
+
+bool ResolveRestartTarget(const std::string& instanceId, uint32_t hostPid, RestartTarget& out,
+                          std::string& error)
+{
+    if (hostPid > 1 && ProcessAlive(static_cast<pid_t>(hostPid)))
+    {
+        const std::string cgroup = ReadSoberCgroup(static_cast<pid_t>(hostPid));
+        if (!cgroup.empty())
+        {
+            out.cgroups.insert(cgroup);
+            out.targeted = true;
+            return true;
+        }
+        for (pid_t pid : ListProcPids())
+        {
+            const std::string childCgroup = ReadSoberCgroup(pid);
+            if (!childCgroup.empty() && IsDescendantOrSelf(pid, static_cast<pid_t>(hostPid)))
+                out.cgroups.insert(childCgroup);
+        }
+        if (!out.cgroups.empty())
+        {
+            out.targeted = true;
+            return true;
+        }
+    }
+    if (!instanceId.empty())
+    {
+        for (pid_t pid : ListProcPids())
+        {
+            const std::string cgroup = ReadSoberCgroup(pid);
+            if (cgroup.empty())
+                continue;
+            if (ProcessHasInstanceId(pid, instanceId))
+                out.cgroups.insert(cgroup);
+        }
+        if (!out.cgroups.empty())
+        {
+            out.targeted = true;
+            return true;
+        }
+    }
+    const auto all = AllSoberCgroups();
+    if (all.empty())
+    {
+        out.targeted = true;
+        return true;
+    }
+    if (all.size() == 1)
+    {
+        out.targeted = true;
+        out.cgroups = all;
+        return true;
+    }
+    error = "Multiple Sober instances are running, but the selected one could not be identified. "
+            "Start it with the kittenware launcher so it can be restarted safely, or restart it manually.";
+    return false;
 }
 
 std::string LauncherPath()
@@ -188,7 +354,7 @@ std::string LauncherPath()
     return {};
 }
 
-void StartRestart(SDL_Window* window)
+void StartRestart(SDL_Window* window, const std::string& instanceId, uint32_t hostPid, bool legacyKillAll)
 {
     static bool restarting = false;
     if (restarting)
@@ -200,12 +366,26 @@ void StartRestart(SDL_Window* window)
                                  "Could not find the kittenware launcher (~/.local/bin/kittenware).", window);
         return;
     }
-    pid_t target = 0;
-    if (const char* pid_env = std::getenv("KITTENWARE_SOBER_PID"); pid_env && *pid_env)
-        target = static_cast<pid_t>(std::strtol(pid_env, nullptr, 10));
-    if (target <= 1)
-        target = ::getppid();
-    const bool target_is_sober = IsSoberProcess(target);
+    RestartTarget restartTarget;
+    if (!legacyKillAll)
+    {
+        std::string error;
+        if (!ResolveRestartTarget(instanceId, hostPid, restartTarget, error))
+        {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "kittenware", error.c_str(), window);
+            return;
+        }
+    }
+    pid_t legacyTarget = 0;
+    if (legacyKillAll)
+    {
+        if (const char* pid_env = std::getenv("KITTENWARE_SOBER_PID"); pid_env && *pid_env)
+            legacyTarget = static_cast<pid_t>(std::strtol(pid_env, nullptr, 10));
+        if (legacyTarget <= 1)
+            legacyTarget = ::getppid();
+    }
+    const bool legacyTargetIsSober = legacyKillAll && IsSoberProcess(legacyTarget);
+
     restarting = true;
     const pid_t helper = ::fork();
     if (helper < 0)
@@ -230,50 +410,72 @@ void StartRestart(SDL_Window* window)
         }
         ::usleep(300000);
 
-        const pid_t killer = ::fork();
-        if (killer == 0)
+        if (restartTarget.targeted)
         {
-            ::execlp("flatpak", "flatpak", "kill", "org.vinegarhq.Sober", static_cast<char*>(nullptr));
-            ::_exit(127);
-        }
-        if (killer > 0)
-        {
-            for (int i = 0; i < 100; ++i)
+            for (int attempt = 0; attempt < 3; ++attempt)
             {
+                std::vector<pid_t> pids = FindProcessesInCgroups(restartTarget.cgroups);
+                std::sort(pids.begin(), pids.end());
+                pids.erase(std::unique(pids.begin(), pids.end()), pids.end());
+                if (pids.empty())
+                    break;
+                for (pid_t pid : pids)
+                    ::kill(pid, attempt == 0 ? SIGTERM : SIGKILL);
+                for (int i = 0; i < 40; ++i)
+                {
+                    const std::vector<pid_t> remaining = FindProcessesInCgroups(restartTarget.cgroups);
+                    if (remaining.empty())
+                        break;
+                    ::usleep(50000);
+                }
+            }
+        }
+        else
+        {
+            const pid_t killer = ::fork();
+            if (killer == 0)
+            {
+                ::execlp("flatpak", "flatpak", "kill", "org.vinegarhq.Sober", static_cast<char*>(nullptr));
+                ::_exit(127);
+            }
+            if (killer > 0)
+            {
+                for (int i = 0; i < 100; ++i)
+                {
+                    int status = 0;
+                    const pid_t done = ::waitpid(killer, &status, WNOHANG);
+                    if (done == killer || (done < 0 && errno != EINTR))
+                        break;
+                    ::usleep(50000);
+                }
+                ::kill(killer, SIGKILL);
                 int status = 0;
-                const pid_t done = ::waitpid(killer, &status, WNOHANG);
-                if (done == killer || (done < 0 && errno != EINTR))
-                    break;
-                ::usleep(50000);
+                while (::waitpid(killer, &status, 0) < 0 && errno == EINTR)
+                {
+                }
             }
-            ::kill(killer, SIGKILL);
-            int status = 0;
-            while (::waitpid(killer, &status, 0) < 0 && errno == EINTR)
-            {
-            }
-        }
 
-        // flatpak kill takes care of the app scope. Also terminate anything
-        // still left in that scope (or the launcher process we were given) so
-        // the new launch does not race the old Sober instance.
-        for (int attempt = 0; attempt < 3; ++attempt)
-        {
-            std::vector<pid_t> pids = FindSoberProcesses();
-            if (target_is_sober && ProcessAlive(target))
-                pids.push_back(target);
-            std::sort(pids.begin(), pids.end());
-            pids.erase(std::unique(pids.begin(), pids.end()), pids.end());
-            if (pids.empty())
-                break;
-            for (pid_t pid : pids)
-                ::kill(pid, attempt == 0 ? SIGTERM : SIGKILL);
-            for (int i = 0; i < 40; ++i)
+            // Legacy mode has no instance id to match, so stop every Sober
+            // process before relaunching.
+            for (int attempt = 0; attempt < 3; ++attempt)
             {
-                const std::vector<pid_t> remaining = FindSoberProcesses();
-                bool target_alive = target_is_sober && ProcessAlive(target);
-                if (remaining.empty() && !target_alive)
+                std::vector<pid_t> pids = FindSoberProcesses();
+                if (legacyTargetIsSober && ProcessAlive(legacyTarget))
+                    pids.push_back(legacyTarget);
+                std::sort(pids.begin(), pids.end());
+                pids.erase(std::unique(pids.begin(), pids.end()), pids.end());
+                if (pids.empty())
                     break;
-                ::usleep(50000);
+                for (pid_t pid : pids)
+                    ::kill(pid, attempt == 0 ? SIGTERM : SIGKILL);
+                for (int i = 0; i < 40; ++i)
+                {
+                    const std::vector<pid_t> remaining = FindSoberProcesses();
+                    bool target_alive = legacyTargetIsSober && ProcessAlive(legacyTarget);
+                    if (remaining.empty() && !target_alive)
+                        break;
+                    ::usleep(50000);
+                }
             }
         }
         ::usleep(250000);
@@ -595,6 +797,14 @@ struct App
     SDL_Renderer* renderer = nullptr;
     int sock = -1;
     std::string socketPath;
+    bool explicitSocket = false;
+    std::string selectedInstanceId;
+    std::string connectedInstanceId;
+    std::string pendingSwitchId;
+    std::vector<::kw::port::instance_registry::Instance> instances;
+    std::chrono::steady_clock::time_point lastRegistryScan{};
+    std::chrono::steady_clock::time_point startTime{std::chrono::steady_clock::now()};
+    bool waitingForInitialId = false;
     std::vector<uint8_t> inBuffer;
     std::map<uint32_t, TextureEntry> textures;
     FrameData frame;
@@ -652,6 +862,7 @@ struct App
             ::close(sock);
             sock = -1;
         }
+        connectedInstanceId.clear();
         inBuffer.clear();
         outBuffer.clear();
         outOffset = 0;
@@ -661,6 +872,83 @@ struct App
         textures.clear();
         frame = FrameData{};
         needRedraw = true;
+    }
+
+    void RefreshRegistry(bool force = false)
+    {
+        if (explicitSocket)
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!force && now - lastRegistryScan < std::chrono::milliseconds(300))
+            return;
+        lastRegistryScan = now;
+        instances = ::kw::port::instance_registry::List(DataDir(), 8000);
+    }
+
+    bool FindInstance(const std::string& id, ::kw::port::instance_registry::Instance& out) const
+    {
+        for (const auto& instance : instances)
+        {
+            if (instance.id == id)
+            {
+                out = instance;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool EnsureSelection(bool forceRegistry = false)
+    {
+        if (explicitSocket)
+            return !socketPath.empty();
+        RefreshRegistry(forceRegistry);
+        ::kw::port::instance_registry::Instance current;
+        if (!selectedInstanceId.empty() && FindInstance(selectedInstanceId, current) &&
+            !current.uiSocket.empty())
+        {
+            socketPath = current.uiSocket;
+            waitingForInitialId = false;
+            return true;
+        }
+        if (waitingForInitialId && std::chrono::steady_clock::now() - startTime < std::chrono::seconds(60))
+        {
+            socketPath.clear();
+            return false;
+        }
+        waitingForInitialId = false;
+        if (!instances.empty() && !instances.front().uiSocket.empty())
+        {
+            selectedInstanceId = instances.front().id;
+            socketPath = instances.front().uiSocket;
+            return true;
+        }
+        selectedInstanceId.clear();
+        socketPath.clear();
+        return false;
+    }
+
+    bool ApplyPendingSwitch()
+    {
+        if (pendingSwitchId.empty())
+            return false;
+        const std::string targetId = std::move(pendingSwitchId);
+        pendingSwitchId.clear();
+        if (explicitSocket || !::kw::port::instance_registry::ValidId(targetId))
+            return false;
+        RefreshRegistry(true);
+        ::kw::port::instance_registry::Instance target;
+        if (!FindInstance(targetId, target) || target.uiSocket.empty())
+            return false;
+        if (targetId == connectedInstanceId && sock >= 0)
+            return true;
+        selectedInstanceId = targetId;
+        waitingForInitialId = false;
+        socketPath = target.uiSocket;
+        Disconnect();
+        lastConnectAttempt = {};
+        needRedraw = true;
+        return true;
     }
 
     bool Connect()
@@ -683,6 +971,8 @@ struct App
             return false;
         }
         sock = fd;
+        if (!explicitSocket)
+            connectedInstanceId = selectedInstanceId;
         const int flags = ::fcntl(sock, F_GETFL, 0);
         if (flags >= 0)
             ::fcntl(sock, F_SETFL, flags | O_NONBLOCK);
@@ -784,7 +1074,22 @@ struct App
                 OpenUrl(std::string(reinterpret_cast<const char*>(payload), size));
             break;
         case ipc::MsgType::Restart:
-            StartRestart(window);
+        {
+            const std::string targetId = !connectedInstanceId.empty() ? connectedInstanceId : selectedInstanceId;
+            uint32_t hostPid = 0;
+            ::kw::port::instance_registry::Instance current;
+            if (!targetId.empty() && FindInstance(targetId, current))
+                hostPid = current.hostPid;
+            StartRestart(window, targetId, hostPid, explicitSocket);
+            break;
+        }
+        case ipc::MsgType::SwitchInstance:
+            if (size > 0 && size <= 128)
+            {
+                const std::string requested(reinterpret_cast<const char*>(payload), size);
+                if (::kw::port::instance_registry::ValidId(requested))
+                    pendingSwitchId = requested;
+            }
             break;
         case ipc::MsgType::Texture:
             if (size >= sizeof(ipc::TextureOp))
@@ -1143,8 +1448,7 @@ int Run(int argc, char** argv)
     }
     const std::string dir = DataDir();
     EnsureDir(dir);
-    if (socketPath.empty())
-        socketPath = dir + "/ui.sock";
+    const bool hasExplicitSocket = !socketPath.empty();
 
     const std::string lockPath = dir + "/ui-app.lock";
     const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
@@ -1204,8 +1508,23 @@ int Run(int argc, char** argv)
     App app;
     app.window = window;
     app.renderer = renderer;
-    app.socketPath = socketPath;
+    app.explicitSocket = hasExplicitSocket;
     app.hiddenArg = hidden;
+    if (hasExplicitSocket)
+    {
+        app.socketPath = socketPath;
+    }
+    else
+    {
+        if (const char* instanceId = std::getenv("KITTENWARE_INSTANCE_ID");
+            instanceId && ::kw::port::instance_registry::ValidId(instanceId))
+        {
+            app.selectedInstanceId = instanceId;
+            app.waitingForInitialId = true;
+        }
+        app.RefreshRegistry(true);
+        app.EnsureSelection(true);
+    }
     if (!hidden)
     {
         app.wantShown = true;
@@ -1216,15 +1535,29 @@ int Run(int argc, char** argv)
     {
         const auto frameStart = std::chrono::steady_clock::now();
 
+        if (!app.explicitSocket)
+        {
+            app.RefreshRegistry();
+            if (!app.pendingSwitchId.empty())
+                app.ApplyPendingSwitch();
+            if (app.sock >= 0)
+            {
+                ::kw::port::instance_registry::Instance live;
+                if (!app.FindInstance(app.connectedInstanceId, live))
+                    app.Disconnect();
+            }
+        }
+
         if (app.sock < 0)
         {
             const auto now = std::chrono::steady_clock::now();
             if (now - app.lastConnectAttempt >= std::chrono::milliseconds(200))
             {
                 app.lastConnectAttempt = now;
-                if (app.Connect())
+                if (app.explicitSocket || app.EnsureSelection())
                 {
-                    app.needRedraw = true;
+                    if (app.Connect())
+                        app.needRedraw = true;
                 }
             }
         }

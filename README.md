@@ -36,10 +36,10 @@ The launch flow looks like this:
 2. The module waits for `libroblox.so`, checks its build ID and binds the offset slots for that Roblox version. If the build does not match, it logs the mismatch and does not start the executor. No point pretending it works.
 3. Once Roblox is ready, the module hooks into the task scheduler, creates an exploit Lua thread and builds a custom Luau environment. That environment is where functions like `loadstring`, `getgenv`, `fireclickdetector`, `Drawing.new` and the other sUNC APIs come from.
 4. When you press Execute in the editor, the script goes from the UI to the module through the local UI socket. The module compiles it and schedules it on the exploit thread, which runs it inside the game, assuming the game agrees.
-5. The module also starts a small loopback control server whose details are written to `control.json`. This is what `kittenware-mcp` talks to when an AI client runs a script.
+5. The module also starts a small loopback control server and registers the instance under `instances/` in the kittenware data directory. This is what `kittenware-mcp` talks to when an AI client runs a script.
 6. `decompile()` and saveinstance use the local Tovek decompiler server that gets started on demand. Tovek is downloaded during the build and installed next to the module.
 
-The script editor itself is not tied to any one instance. Since there is only one running instance now, Execute simply queues the script for that local module.
+The script editor is shared, but each running module keeps its own instance entry, UI socket and control port. When more than one instance is running, use the Instance picker near OPTIONS to choose which module Execute and Restart Sober target. The picker shows the account, place id and PID reported by each instance.
 
 ## Installing
 
@@ -84,13 +84,19 @@ kittenware
 
 Or click the **kittenware** desktop entry. If you are running straight from the repo, `./sober-launch.sh` does the same thing.
 
-The **OPTIONS** menu has feature toggles, Open logs, Copy diagnostics and an update check. When a newer release exists it offers an Install update button that downloads the release archive, verifies its SHA-256 checksum, and replaces the installed runtime binaries. Nothing is downloaded or installed until you click it. The launcher and desktop entry are left as they are, and you need to restart Sober to use the new module. The options menu also has Switch to main and Switch to dev buttons for moving between the latest release build and the rolling dev build, plus a Restart Sober button that restarts Sober and the UI.
+The **OPTIONS** menu has feature toggles, Open logs, Copy diagnostics and an update check. When a newer release exists it offers an Install update button that downloads the release archive, verifies its SHA-256 checksum, and replaces the installed runtime binaries. Nothing is downloaded or installed until you click it. The launcher and desktop entry are left as they are, and you need to restart Sober to use the new module. The options menu also has Switch to main and Switch to dev buttons for moving between the latest release build and the rolling dev build, plus a Restart Sober button that restarts Sober and the UI. Restart Sober applies to the selected instance.
 
 You can also start Flatpak directly with the module preloaded:
 
 ```bash
 flatpak run --env=LD_PRELOAD=/var/data/sober/libroblox_module.so org.vinegarhq.Sober
 ```
+
+### Multiple instances
+
+Each running kittenware module registers its own instance id, UI socket and control entry under `instances/`. The single UI window connects to the selected instance, and the Instance picker near OPTIONS lets you switch between live instances. The picker shows the account name, place id and PID when they are available. Execute and Restart Sober both apply to the selected instance.
+
+kittenware still launches one Sober instance at a time because Sober blocks multiple instances by default. If you start extra instances yourself, make sure they share the same kittenware data directory so they appear together in the picker. When using separate profiles, set `KITTENWARE_DATA_DIR` or `XDG_DATA_HOME` consistently for every instance.
 
 There is also a tiny fallback launcher in `Injector/fd_launch.c` if you need it:
 
@@ -106,7 +112,7 @@ Everything persistent is stored under `~/.var/app/org.vinegarhq.Sober/data/kitte
 - `Workspace/`: workspace and decompiler output
 - `autoexec/`: scripts that run automatically
 - `settings/`: saved tabs in `tabs.json`, save-instance settings, and feature toggles
-- `control.json`: connection details for the running instance
+- `instances/`: one record per running instance with its socket, control port, account, place id and PID
 
 Tabs and their contents are saved in `settings/tabs.json` when you edit them and are restored next time you open the UI. Delete `settings/` if you want the executor to forget everything, including your tabs. You have been warned.
 
@@ -114,16 +120,18 @@ Tabs and their contents are saved in `settings/tabs.json` when you edit them and
 
 kittenware ships with its own MCP server, `kittenware-mcp`. Most executors only run scripts and leave automation to external tools, so having MCP built in is relatively new for this space.
 
-It is a small stdio server that lets an AI client read and manage files in `Scripts/`, look through saved tabs, and execute scripts in the running instance. It talks to the module through the local loopback control server using the token in `control.json` and does nothing unless your MCP client starts it.
+It is a small stdio server that lets an AI client read and manage files in `Scripts/`, look through saved tabs, and execute scripts in a running instance. It talks to modules through their local loopback control servers using the tokens in `instances/` and does nothing unless your MCP client starts it.
 
 It currently exposes these tools:
 
 - `list_scripts`, `read_script`, `write_script`, `create_script`, `delete_script`
 - `search_scripts` (search text across `Scripts/`)
 - `rename_script` (rename a script and update saved tabs)
-- `get_status`, `ping` (check the registered instance and control server)
+- `list_instances` (list live instances and show the selected one)
+- `select_instance` (choose the default target by instance id, unique id prefix, username, place id or job id)
+- `get_status`, `ping` (check the selected or specified instance and its control server)
 - `read_logs` (tail `Logs.log`)
-- `execute_script` (pass source with `script` or a file with `name`; set `capture_result` to wait for the result and include new log lines)
+- `execute_script` (pass source with `script` or a file with `name`; set `capture_result` to wait for the result and include new log lines; optionally pass `instance` to target a specific instance)
 - `screenshot` (capture the Sober window by default, even when it is not focused; `active`, `screen` and `full` are also available; saved under `Workspace/screenshots`)
 - `list_tabs` (reads from `settings/tabs.json`)
 

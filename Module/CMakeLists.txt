@@ -63,8 +63,9 @@ find_package(Threads REQUIRED)
 add_executable(kittenware_ui
   ${CMAKE_CURRENT_SOURCE_DIR}/src/ui_app/main.cpp
   ${PORT_SRC}/port/keymap.cpp
+  ${PORT_SRC}/port/instance_registry.cpp
 )
-target_include_directories(kittenware_ui PRIVATE ${PORT_SRC} ${IMGUI_DIR})
+target_include_directories(kittenware_ui PRIVATE ${PORT_SRC} ${IMGUI_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton)
 target_compile_definitions(kittenware_ui PRIVATE KITTENWARE_VERSION="${KITTENWARE_VERSION}")
 target_compile_options(kittenware_ui PRIVATE -fvisibility=hidden -Wall -Wextra)
 target_link_libraries(kittenware_ui PRIVATE PkgConfig::SDL3 Threads::Threads)
@@ -76,8 +77,11 @@ set_target_properties(kittenware_ui PROPERTIES
 add_executable(kittenware_mcp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp_app/main.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp_app/screenshot.cpp
+  ${PORT_SRC}/port/instance_registry.cpp
 )
 target_include_directories(kittenware_mcp PRIVATE
+  ${PORT_SRC}
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp_app
   ${X11_HEADERS_INCLUDE_DIRS}
@@ -107,6 +111,20 @@ target_compile_options(kittenware_update_install_test PRIVATE -fvisibility=hidde
 target_link_libraries(kittenware_update_install_test PRIVATE PkgConfig::ZLIB)
 add_test(NAME update_install COMMAND kittenware_update_install_test)
 
+add_executable(kittenware_instance_registry_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/instance_registry_test.cpp
+  ${PORT_SRC}/port/instance_registry.cpp
+)
+target_include_directories(kittenware_instance_registry_test PRIVATE
+  ${PORT_SRC}
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton
+)
+target_compile_options(kittenware_instance_registry_test PRIVATE -fvisibility=hidden -Wall -Wextra)
+set_target_properties(kittenware_instance_registry_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+add_test(NAME instance_registry COMMAND kittenware_instance_registry_test)
+
 add_library(kittenware_platform STATIC
   ${PORT_SRC}/port/hook.cpp
   ${PORT_SRC}/port/dl_watch.cpp
@@ -117,19 +135,20 @@ add_library(kittenware_platform STATIC
   ${PORT_SRC}/port/standalone_ui.cpp
   ${PORT_SRC}/port/notify.cpp
   ${PORT_SRC}/port/paths.cpp
+  ${PORT_SRC}/port/instance_registry.cpp
   ${PORT_SRC}/port/overlay_boot.cpp
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp
   ${IMGUI_DIR}/imgui_tables.cpp
   ${IMGUI_DIR}/imgui_widgets.cpp
 )
-target_include_directories(kittenware_platform PUBLIC ${PORT_SRC} ${IMGUI_DIR})
+target_include_directories(kittenware_platform PUBLIC ${PORT_SRC} ${IMGUI_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton)
 target_compile_options(kittenware_platform PRIVATE -fvisibility=hidden)
 target_link_libraries(kittenware_platform PUBLIC PkgConfig::DBUS PkgConfig::WAYLAND_CLIENT ${CMAKE_DL_LIBS})
 
 set(PROTON_TP ${CMAKE_CURRENT_SOURCE_DIR}/third_party/proton)
 file(GLOB_RECURSE KITTENWARE_PORT_SRC CONFIGURE_DEPENDS ${PORT_SRC}/*.cpp)
-foreach(f hook dl_watch keymap wl_input wl_clipboard standalone_ui notify paths overlay_boot)
+foreach(f hook dl_watch keymap wl_input wl_clipboard standalone_ui notify paths overlay_boot instance_registry)
   list(REMOVE_ITEM KITTENWARE_PORT_SRC ${PORT_SRC}/port/${f}.cpp)
 endforeach()
 file(GLOB CPR_SRC ${PROTON_TP}/cpr/src/*.cpp)

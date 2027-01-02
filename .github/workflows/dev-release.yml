@@ -37,7 +37,9 @@ jobs:
       - name: Test
         run: |
           ctest --test-dir build --output-on-failure
+          python3 tests/mcp_instances_test.py
           python3 tests/restart_test.py
+          python3 tests/instance_switch_test.py
       - name: Package
         run: |
           PKG="kittenware-dev-linux-x86_64"

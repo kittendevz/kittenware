@@ -12,6 +12,7 @@
 #include "renderer/ui/logo_long_data.hpp"
 
 #include "port/file_chooser.hpp"
+#include "port/instance_registry.hpp"
 #include "port/paths.hpp"
 #include "port/standalone_ui.hpp"
 
@@ -77,6 +78,8 @@ bool g_requestRenamePopup = false;
 int g_focusTab = -1;
 std::vector<std::string> g_scriptFiles;
 std::chrono::steady_clock::time_point g_lastScan{};
+std::vector<::kw::port::instance_registry::Instance> g_instances;
+std::chrono::steady_clock::time_point g_lastInstancesScan{};
 
 const char* script_labels[] = {"Infinite Yield.lua"};
 
@@ -1300,6 +1303,61 @@ void kw::render::ui::GuiHost::draw()
         open_options_popup = true;
         OpenPopup("##options");
     }
+    SameLine(0.0f, gap);
+    {
+        const auto instancesNow = std::chrono::steady_clock::now();
+        if (g_instances.empty() || instancesNow - g_lastInstancesScan >= std::chrono::milliseconds(500))
+        {
+            g_lastInstancesScan = instancesNow;
+            g_instances = ::kw::port::instance_registry::List(::kw::port::data_dir(), 10000);
+        }
+        const std::string& currentId = ::kw::port::instance_registry::CurrentInstanceId();
+        std::string currentLabel = "this instance";
+        for (const auto& instance : g_instances)
+        {
+            if (instance.id == currentId)
+            {
+                currentLabel = ::kw::port::instance_registry::DisplayLabel(instance);
+                break;
+            }
+        }
+        const std::string comboLabel = "Instance: " + currentLabel;
+        SetNextItemWidth(ImFloor(250.0f * scale));
+        if (BeginCombo("##instance_picker", comboLabel.c_str(), ImGuiComboFlags_HeightLarge))
+        {
+            if (g_instances.empty())
+            {
+                TextDisabled("No live kittenware instances found");
+            }
+            else
+            {
+                for (const auto& instance : g_instances)
+                {
+                    const bool isCurrent = instance.id == currentId;
+                    std::string itemLabel = ::kw::port::instance_registry::DisplayLabel(instance);
+                    if (isCurrent)
+                        itemLabel += "  [current]";
+                    if (Selectable(itemLabel.c_str(), isCurrent) && !isCurrent)
+                    {
+                        ::kw::port::standalone_ui::request_switch_instance(instance.id);
+                        g_status = "Switching to " + ::kw::port::instance_registry::DisplayLabel(instance);
+                    }
+                    if (IsItemHovered())
+                    {
+                        SetTooltip("Instance: %s\nVersion: %s\nPlace: %llu\nJob: %s",
+                                   instance.id.c_str(), instance.version.c_str(),
+                                   static_cast<unsigned long long>(instance.placeId),
+                                   instance.jobId.empty() ? "-" : instance.jobId.c_str());
+                    }
+                }
+            }
+            EndCombo();
+        }
+        if (IsItemHovered())
+        {
+            SetTooltip("Select which running kittenware instance Execute targets.\nRestart Sober targets the selected instance.");
+        }
+    }
     if (!g_status.empty())
     {
         SameLine(0.0f, gap * 2.0f);
@@ -1347,6 +1405,8 @@ void kw::render::ui::GuiHost::draw()
         TextDisabled("Diagnostics");
         Text("kittenware %s", ProductInfo::Version);
         Text("Roblox %s", ClientBuild::Version);
+        Text("Instance ID: %s (%zu live)", ::kw::port::instance_registry::CurrentInstanceId().c_str(),
+             g_instances.size());
         TextDisabled("MCP bridge: kittenware-mcp (stdio)");
 
         SetCursorPosX(GetCursorPosX() + 1.0f);

@@ -101,20 +101,29 @@ if [[ ! -x "${destination_dir}/decompiler-linux" ]]; then
     printf '[kittenware] decompiler-linux not found, decompile() will not work\n' >&2
 fi
 
+instance_id="$(od -An -N6 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+if [[ -z "${instance_id}" ]]; then
+    instance_id="$(printf '%x%x' "$$" "$(date +%s)")"
+fi
+
 if [[ -x "${destination_ui}" ]]; then
     # The UI is a separate host application process (not a second Sober
     # instance).  Restart any previous helper so a rebuilt binary is used.
     pkill -x kittenware-ui >/dev/null 2>&1 || true
     sleep 0.1
     if command -v setsid >/dev/null 2>&1; then
-        KITTENWARE_SOBER_PID="$$" setsid "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
+        KITTENWARE_INSTANCE_ID="${instance_id}" KITTENWARE_SOBER_PID="$$" \
+            setsid "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
     else
-        KITTENWARE_SOBER_PID="$$" nohup "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
+        KITTENWARE_INSTANCE_ID="${instance_id}" KITTENWARE_SOBER_PID="$$" \
+            nohup "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
     fi
 fi
 
 printf '[kittenware] preloading /var/data/sober/libroblox_module.so\n' >&2
 exec flatpak run --die-with-parent \
     --env=LD_PRELOAD=/var/data/sober/libroblox_module.so \
+    --env=KITTENWARE_INSTANCE_ID="${instance_id}" \
+    --env=KITTENWARE_SOBER_PID="$$" \
     "${extra_env[@]}" \
     "${app_id}" "${launch_args[@]}"
