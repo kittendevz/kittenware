@@ -47,4 +47,5 @@ jobs:
           python3 tests/mcp_screenshot_test.py
           python3 tests/restart_test.py
           python3 tests/instance_switch_test.py
+          python3 tests/new_instance_test.py
           ./tests/install_smoke.sh

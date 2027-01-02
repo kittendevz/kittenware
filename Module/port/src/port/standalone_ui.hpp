@@ -60,6 +60,7 @@ void open_file(const std::string& path);
 void open_url(const std::string& url);
 void request_restart();
 void request_switch_instance(const std::string& instanceId);
+void request_new_instance();
 
 struct UiEvent
 {

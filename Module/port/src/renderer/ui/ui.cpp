@@ -1420,6 +1420,24 @@ void kw::render::ui::GuiHost::draw()
             ::kw::port::standalone_ui::open_file(LogFile::Path());
 
         full_separator();
+        TextDisabled("Instances");
+        const auto instancesNow = std::chrono::steady_clock::now();
+        if (g_instances.empty() || instancesNow - g_lastInstancesScan >= std::chrono::milliseconds(500))
+        {
+            g_lastInstancesScan = instancesNow;
+            g_instances = ::kw::port::instance_registry::List(::kw::port::data_dir(), 10000);
+        }
+        Text("%zu running", g_instances.size());
+        SetCursorPosX(GetCursorPosX() + 1.0f);
+        if (outlined_button("Launch new instance", ImVec2(inner_w, row_h)))
+        {
+            ::kw::port::standalone_ui::request_new_instance();
+            g_status = "Launching new instance...";
+        }
+        TextDisabled("Starts another Sober window with its own profile and signs in separately.");
+        TextDisabled("The Instance picker switches to it when it is ready.");
+
+        full_separator();
         TextDisabled("Updates");
         Text("Current version: %s", ProductInfo::Version);
         const bool update_available = UpdateCheck::UpdateAvailable();

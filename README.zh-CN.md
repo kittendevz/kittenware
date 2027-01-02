@@ -84,7 +84,7 @@ kittenware
 
 也可以点击桌面上的 **kittenware** 图标。如果你直接在仓库里运行，`./sober-launch.sh` 效果一样。
 
-**OPTIONS** 菜单里有功能开关、Open logs、Copy diagnostics 和更新检查。有新的发布版本时会显示 Install update 按钮，点击后会下载发布包、校验 SHA-256 并替换已安装的运行文件。在你点击之前不会下载或安装任何东西。启动器和桌面入口保持不变，安装完成后需要重启 Sober 才能使用新模块。OPTIONS 菜单还提供 Switch to main 和 Switch to dev 按钮，可以在最新正式版和滚动开发版之间切换；另外还有 Restart Sober 按钮，可以重启 Sober 和界面。Restart Sober 只作用于当前选中的实例。
+**OPTIONS** 菜单里有功能开关、Open logs、Copy diagnostics、实例控制和更新检查。有新的发布版本时会显示 Install update 按钮，点击后会下载发布包、校验 SHA-256 并替换已安装的运行文件。在你点击之前不会下载或安装任何东西。启动器和桌面入口保持不变，安装完成后需要重启 Sober 才能使用新模块。OPTIONS 菜单还提供 Switch to main 和 Switch to dev 按钮，可以在最新正式版和滚动开发版之间切换；另外还有 Restart Sober 按钮，可以重启当前选中的 Sober 实例和界面。Instances 区域还有 Launch new instance 按钮，可以打开另一个使用独立配置的 Sober 窗口。
 
 你也可以直接通过 Flatpak 启动并预加载模块：
 
@@ -94,9 +94,11 @@ flatpak run --env=LD_PRELOAD=/var/data/sober/libroblox_module.so org.vinegarhq.S
 
 ### 多实例
 
-每个运行中的小猫模块都会在 `instances/` 下注册自己的实例 id、界面 socket 和控制入口。界面窗口只有一个，会连接到当前选中的实例；OPTIONS 旁边的 Instance 选择器可以在运行中的实例之间切换，并显示账号名、place id 和 PID。Execute 和 Restart Sober 都会作用于当前选中的实例。
+每个运行中的小猫模块都会在共享运行时实例注册表里注册自己的实例 id、界面 socket 和控制入口。界面窗口只有一个，会连接到当前选中的实例；OPTIONS 旁边的 Instance 选择器可以在运行中的实例之间切换，并显示账号名、place id 和 PID。Execute 和 Restart Sober 都会作用于当前选中的实例。
 
-由于 Sober 默认限制多开，小猫启动器目前仍然只启动一个 Sober 实例。如果你自己启动额外实例，请让它们共用同一个小猫数据目录，这样它们才会一起出现在选择器里。使用独立配置目录时，请为每个实例一致地设置 `KITTENWARE_DATA_DIR` 或 `XDG_DATA_HOME`。
+Sober 在同一个配置里会阻止多开，所以小猫会用独立配置启动额外实例。点击 **OPTIONS > Instances > Launch new instance**，或者运行 `kittenware --new-instance` 即可。新配置会创建在 `~/.local/share/kittenware/profiles/` 下，从当前 Sober 数据的副本开始，可以单独登录另一个账号。首次启动需要复制 Sober 数据目录（大约 550 MB）；缓存不会复制，所以新配置第一次运行时可能会重新生成缓存。新实例准备好后，界面会自动切换过去。
+
+如果你自己启动额外实例，请保持小猫运行时目录可用，这样它们才会一起出现在选择器里。实例注册表位于 `/run/user/<uid>/app/org.vinegarhq.Sober/kittenware/instances`。
 
 如果确实需要，`Injector/fd_launch.c` 里还有一个很小的备用启动器：
 
@@ -112,7 +114,8 @@ gcc -O2 Injector/fd_launch.c -o fd_launch
 - `Workspace/`：工作区和反编译输出
 - `autoexec/`：自动执行的脚本
 - `settings/`：保存的标签页 (`tabs.json`)、saveinstance 设置和功能开关
-- `instances/`：每个运行实例一条记录，包含 socket、控制端口、账号、place id 和 PID
+- 共享运行时目录里的 `instances/`（`/run/user/<uid>/app/org.vinegarhq.Sober/kittenware/instances`）：每个运行实例一条记录，包含 socket、控制端口、账号、place id 和 PID
+- `~/.local/share/kittenware/profiles/`：由 Launch new instance 创建的独立 Sober 配置
 
 编辑时，标签页和内容会自动保存到 `settings/tabs.json`，下次打开界面时恢复。如果你删除 `settings/`，执行器就会忘掉所有东西，包括你的标签页。后果自负。
 

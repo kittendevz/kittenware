@@ -26,6 +26,7 @@ int main()
     if (!tempDir)
         return 1;
     const std::string root = tempDir;
+    ::setenv("KITTENWARE_DATA_DIR", root.c_str(), 1);
     bool ok = true;
     const uint64_t now = NowMs();
 
@@ -36,6 +37,8 @@ int main()
     first.version = "test";
     first.username = "alice";
     first.jobId = "job";
+    first.profileId = "p-test";
+    first.profileHome = "/tmp/p-test";
     first.pid = 12;
     first.hostPid = 99;
     first.port = 4321;
@@ -62,7 +65,8 @@ int main()
     {
         ok &= Check(live[0].id == "def456", "newest first");
         ok &= Check(live[1].placeId == first.placeId && live[1].username == "alice" &&
-                        live[1].hostPid == first.hostPid, "round trip fields");
+                        live[1].hostPid == first.hostPid && live[1].profileId == "p-test" &&
+                        live[1].profileHome == "/tmp/p-test", "round trip fields");
         ok &= Check(DisplayLabel(live[1]).find("alice") != std::string::npos, "display label username");
         ok &= Check(DisplayLabel(live[1]).find("PID 99") != std::string::npos, "display label host pid");
     }

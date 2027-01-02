@@ -25,7 +25,8 @@ enum class MsgType : uint16_t
     OpenFile = 11, // module -> UI app: open a local file with the desktop default handler (UTF-8 path)
     OpenUrl = 12, // module -> UI app: open an http(s) URL in the default browser
     Restart = 13, // module -> UI app: restart Sober and the kittenware UI
-    SwitchInstance = 14 // module -> UI app: connect to another instance id (UTF-8)
+    SwitchInstance = 14, // module -> UI app: connect to another instance id (UTF-8)
+    LaunchInstance = 15 // module -> UI app: launch a new Sober instance
 };
 
 enum InputType : uint8_t

@@ -20,6 +20,7 @@ tmp = tempfile.mkdtemp(prefix="kittenware-ui-switch-")
 instances_dir = os.path.join(tmp, "instances")
 os.makedirs(instances_dir, mode=0o700)
 now_ms = int(time.time() * 1000)
+servers = []
 
 
 class MockUiServer:
@@ -38,6 +39,7 @@ class MockUiServer:
             "username": instance_id,
             "job_id": "",
             "pid": 100,
+            "host_pid": 1000,
             "port": 1,
             "place_id": "1",
             "created_ms": str(created_ms),
@@ -67,9 +69,8 @@ class MockUiServer:
         except Exception as exc:
             self.error = str(exc)
 
-    def send_switch(self, target):
-        payload = target.encode()
-        self.conn.sendall(struct.pack("<IHHI", 0x55575652, 1, 14, len(payload)) + payload)
+    def send_message(self, msg_type, payload=b""):
+        self.conn.sendall(struct.pack("<IHHI", 0x55575652, 1, msg_type, len(payload)) + payload)
 
     def close(self):
         self.stop = True
@@ -82,18 +83,47 @@ class MockUiServer:
         self.thread.join(timeout=2)
 
 
-servers = [MockUiServer("aaaa1111", now_ms - 3000), MockUiServer("bbbb2222", now_ms - 1000), MockUiServer("cccc3333", now_ms - 500)]
 ui = None
 try:
+    launcher = os.path.join(tmp, "launcher")
+    launch_marker = os.path.join(tmp, "launched.json")
+    with open(launcher, "w") as f:
+        f.write(
+            "#!/bin/sh\n"
+            'printf \'{"instance":"%s","profile":"%s"}\\n\' '
+            '"$KITTENWARE_NEW_INSTANCE_ID" "$KITTENWARE_PROFILE_ID" > "$LAUNCH_MARKER"\n'
+        )
+    os.chmod(launcher, 0o755)
+
+    servers.append(MockUiServer("aaaa1111", now_ms - 3000))
+    servers.append(MockUiServer("bbbb2222", now_ms - 1000))
+    servers.append(MockUiServer("cccc3333", now_ms - 500))
+
     env = os.environ.copy()
     env["SDL_VIDEODRIVER"] = "dummy"
     env["KITTENWARE_DATA_DIR"] = tmp
     env["KITTENWARE_INSTANCE_ID"] = "aaaa1111"
+    env["KITTENWARE_LAUNCHER"] = launcher
+    env["LAUNCH_MARKER"] = launch_marker
     ui = subprocess.Popen([binary, "--hidden"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert servers[0].connected.wait(5), "UI did not connect to the requested instance"
-    servers[0].send_switch("bbbb2222")
+
+    servers[0].send_message(15)
+    deadline = time.time() + 5
+    while time.time() < deadline and not os.path.exists(launch_marker):
+        time.sleep(0.05)
+    assert os.path.exists(launch_marker), "UI did not invoke the launcher for a new instance"
+    with open(launch_marker) as f:
+        launched = json.load(f)
+    new_id = launched["instance"]
+    assert len(new_id) >= 6 and launched["profile"] == "p-" + new_id, launched
+    servers.append(MockUiServer(new_id, now_ms + 5000))
+    assert servers[-1].connected.wait(5), "UI did not switch to the launched instance"
+
+    servers[-1].send_message(14, b"bbbb2222")
     assert servers[1].connected.wait(5), "UI did not switch instances"
     os.remove(os.path.join(instances_dir, "bbbb2222.json"))
+    os.remove(os.path.join(instances_dir, new_id + ".json"))
     assert servers[2].connected.wait(5), "UI did not fall back after the instance disappeared"
 finally:
     if ui is not None:

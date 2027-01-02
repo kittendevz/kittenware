@@ -15,6 +15,8 @@ struct Instance
     std::string version;
     std::string username;
     std::string jobId;
+    std::string profileId;
+    std::string profileHome;
     uint32_t pid = 0;
     uint32_t hostPid = 0;
     uint16_t port = 0;

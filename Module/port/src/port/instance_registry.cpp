@@ -58,6 +58,35 @@ bool ParseU64(const nlohmann::json& j, const char* key, uint64_t& out)
     }
     return false;
 }
+std::string SharedRuntimeBase(bool create)
+{
+    if (const char* explicitDir = std::getenv("KITTENWARE_INSTANCE_DIR"); explicitDir && *explicitDir)
+        return std::string(explicitDir);
+    if (const char* dataOverride = std::getenv("KITTENWARE_DATA_DIR"); dataOverride && *dataOverride)
+        return {};
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    if (!runtime || !*runtime)
+        return {};
+    const fs::path base = fs::path(runtime) / "app" / "org.vinegarhq.Sober" / "kittenware";
+    if (create)
+    {
+        std::error_code ec;
+        fs::create_directories(base, ec);
+        if (ec)
+            return {};
+        ::chmod(base.c_str(), 0700);
+    }
+    else
+    {
+        std::error_code ec;
+        if (!fs::is_directory(base, ec) || ec)
+            return {};
+    }
+    if (::access(base.c_str(), W_OK) != 0)
+        return {};
+    return base.string();
+}
+
 } // namespace
 
 bool ValidId(const std::string& id)
@@ -114,11 +143,17 @@ const std::string& CurrentInstanceId()
 
 std::string UiSocketPath(const std::string& dataDir, const std::string& id)
 {
+    const std::string runtimeBase = SharedRuntimeBase(true);
+    if (!runtimeBase.empty())
+        return runtimeBase + "/ui-" + id + ".sock";
     return dataDir + "/ui-" + id + ".sock";
 }
 
 std::filesystem::path InstancesDir(const std::string& dataDir)
 {
+    const std::string runtimeBase = SharedRuntimeBase(true);
+    if (!runtimeBase.empty())
+        return fs::path(runtimeBase) / "instances";
     return fs::path(dataDir) / "instances";
 }
 
@@ -152,6 +187,8 @@ bool Write(const std::string& dataDir, const Instance& instance)
     j["version"] = instance.version;
     j["username"] = instance.username;
     j["job_id"] = instance.jobId;
+    j["profile_id"] = instance.profileId;
+    j["profile_home"] = instance.profileHome;
     j["pid"] = instance.pid;
     j["host_pid"] = instance.hostPid;
     j["port"] = instance.port;
@@ -228,6 +265,8 @@ bool ReadFile(const std::filesystem::path& path, Instance& out)
         instance.version = j.value("version", std::string{});
         instance.username = j.value("username", std::string{});
         instance.jobId = j.value("job_id", std::string{});
+        instance.profileId = j.value("profile_id", std::string{});
+        instance.profileHome = j.value("profile_home", std::string{});
         uint64_t pid = 0, hostPid = 0, port = 0;
         ParseU64(j, "pid", pid);
         ParseU64(j, "host_pid", hostPid);

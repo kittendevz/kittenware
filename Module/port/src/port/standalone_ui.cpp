@@ -67,6 +67,7 @@ std::deque<uint8_t> g_windowCommands;
 std::deque<std::string> g_openFiles;
 std::deque<std::string> g_openUrls;
 std::atomic<bool> g_restartRequested{false};
+std::atomic<bool> g_launchInstanceRequested{false};
 bool g_switchInstanceDirty = false;
 std::string g_switchInstance;
 
@@ -488,6 +489,8 @@ void UiThread()
                 }
                 if (g_restartRequested.exchange(false, std::memory_order_acq_rel))
                     AppendMessage(outBuffer, ipc::MsgType::Restart, nullptr, 0);
+                if (g_launchInstanceRequested.exchange(false, std::memory_order_acq_rel))
+                    AppendMessage(outBuffer, ipc::MsgType::LaunchInstance, nullptr, 0);
                 std::string switchTarget;
                 if (g_switchInstanceDirty)
                 {

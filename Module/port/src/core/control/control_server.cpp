@@ -80,6 +80,10 @@ bool WriteControlFileLocked()
     instance.version = ProductInfo::Version;
     instance.username = g_state.username;
     instance.jobId = g_state.jobId;
+    if (const char* profileIdEnv = std::getenv("KITTENWARE_PROFILE_ID"); profileIdEnv && *profileIdEnv)
+        instance.profileId = profileIdEnv;
+    if (const char* profileHomeEnv = std::getenv("KITTENWARE_PROFILE_HOME"); profileHomeEnv && *profileHomeEnv)
+        instance.profileHome = profileHomeEnv;
     instance.pid = static_cast<uint32_t>(::getpid());
     if (const char* hostPidEnv = std::getenv("KITTENWARE_SOBER_PID"); hostPidEnv && *hostPidEnv)
     {
@@ -106,6 +110,8 @@ bool WriteControlFileLocked()
     j["username"] = g_state.username;
     j["place_id"] = std::to_string(g_state.placeId);
     j["job_id"] = g_state.jobId;
+    j["profile_id"] = instance.profileId;
+    j["profile_home"] = instance.profileHome;
 
     const std::string path = ::kw::port::data_path("control.json");
     const std::string tempPath = path + ".tmp." + instanceId + "." + std::to_string(::getpid());
