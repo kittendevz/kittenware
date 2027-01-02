@@ -1363,7 +1363,22 @@ void kw::render::ui::GuiHost::draw()
         TextDisabled("Updates");
         Text("Current version: %s", ProductInfo::Version);
         const bool update_available = UpdateCheck::UpdateAvailable();
-        if (update_available)
+        const bool installing = UpdateCheck::IsInstalling();
+        const bool restart_required = UpdateCheck::RestartRequired();
+        const bool update_failed = UpdateCheck::InstallFailed();
+        if (restart_required)
+        {
+            PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.90f, 0.55f, 1.0f));
+            TextUnformatted(UpdateCheck::StatusText().c_str());
+            PopStyleColor();
+        }
+        else if (update_failed)
+        {
+            PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.45f, 1.0f));
+            TextUnformatted(UpdateCheck::StatusText().c_str());
+            PopStyleColor();
+        }
+        else if (update_available || installing)
         {
             PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.90f, 0.55f, 1.0f));
             TextUnformatted(UpdateCheck::StatusText().c_str());
@@ -1375,13 +1390,35 @@ void kw::render::ui::GuiHost::draw()
         }
         SetCursorPosX(GetCursorPosX() + 1.0f);
         const char* check_label = UpdateCheck::IsChecking() ? "Checking..." : "Check for updates";
-        if (update_available)
+        if (installing)
         {
-            if (outlined_button(check_label, ImVec2(half_w, row_h)))
+            TextDisabled("Installing update...");
+        }
+        else if (restart_required)
+        {
+            if (outlined_button(check_label, ImVec2(inner_w, row_h)))
                 UpdateCheck::CheckAsync();
-            SameLine(0.0f, gap);
-            if (outlined_button("Open releases", ImVec2(inner_w - half_w - gap, row_h)))
-                ::kw::port::standalone_ui::open_url(UpdateCheck::ReleasesUrl());
+        }
+        else if (update_available)
+        {
+            const bool can_install = UpdateCheck::InstallAvailable();
+            if (outlined_button(check_label, ImVec2(can_install ? half_w : inner_w, row_h)))
+                UpdateCheck::CheckAsync();
+            if (can_install)
+            {
+                SameLine(0.0f, gap);
+                if (outlined_button("Open releases", ImVec2(inner_w - half_w - gap, row_h)))
+                    ::kw::port::standalone_ui::open_url(UpdateCheck::ReleasesUrl());
+                SetCursorPosX(GetCursorPosX() + 1.0f);
+                if (outlined_button("Install update", ImVec2(inner_w, row_h)))
+                    UpdateCheck::InstallAsync();
+            }
+            else
+            {
+                SetCursorPosX(GetCursorPosX() + 1.0f);
+                if (outlined_button("Open releases", ImVec2(inner_w, row_h)))
+                    ::kw::port::standalone_ui::open_url(UpdateCheck::ReleasesUrl());
+            }
         }
         else if (outlined_button(check_label, ImVec2(inner_w, row_h)))
         {

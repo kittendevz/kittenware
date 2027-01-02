@@ -93,6 +93,15 @@ set_target_properties(kittenware_offset_test PROPERTIES
 )
 add_test(NAME offset_table COMMAND kittenware_offset_test)
 
+add_executable(kittenware_update_install_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/update_install_test.cpp
+  ${PORT_SRC}/core/update/update_install.cpp
+)
+target_include_directories(kittenware_update_install_test PRIVATE ${PORT_SRC})
+target_compile_options(kittenware_update_install_test PRIVATE -fvisibility=hidden -Wall -Wextra)
+target_link_libraries(kittenware_update_install_test PRIVATE PkgConfig::ZLIB)
+add_test(NAME update_install COMMAND kittenware_update_install_test)
+
 add_library(kittenware_platform STATIC
   ${PORT_SRC}/port/hook.cpp
   ${PORT_SRC}/port/dl_watch.cpp
@@ -157,7 +166,7 @@ target_include_directories(kittenware_port PRIVATE
 )
 target_compile_definitions(kittenware_port PRIVATE KITTENWARE_VERSION="${KITTENWARE_VERSION}" CURL_STATICLIB_NOT_USED)
 target_compile_options(kittenware_port PRIVATE -fvisibility=hidden -w)
-target_link_libraries(kittenware_port PUBLIC kittenware_platform luau_vm luau_compiler CURL::libcurl PkgConfig::ZSTD)
+target_link_libraries(kittenware_port PUBLIC kittenware_platform luau_vm luau_compiler CURL::libcurl PkgConfig::ZSTD PkgConfig::ZLIB)
 
 add_library(kittenware_core SHARED
   ${KW_SRC}/platform/linux_entry.cpp

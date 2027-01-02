@@ -84,7 +84,7 @@ kittenware
 
 也可以点击桌面上的 **kittenware** 图标。如果你直接在仓库里运行，`./sober-launch.sh` 效果一样。
 
-**OPTIONS** 菜单里有功能开关、Open logs、Copy diagnostics 和更新检查。更新检查只会告诉你有没有新版本，并提供 Open releases 按钮，不会自动下载或安装任何东西。
+**OPTIONS** 菜单里有功能开关、Open logs、Copy diagnostics 和更新检查。有新的发布版本时会显示 Install update 按钮，点击后会下载发布包、校验 SHA-256 并替换已安装的运行文件。在你点击之前不会下载或安装任何东西。启动器和桌面入口保持不变，安装完成后需要重启 Sober 才能使用新模块。
 
 你也可以直接通过 Flatpak 启动并预加载模块：
 
