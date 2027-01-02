@@ -124,6 +124,9 @@ set_target_properties(kittenware_instance_registry_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 add_test(NAME instance_registry COMMAND kittenware_instance_registry_test)
+add_test(NAME module_symbols
+  COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/../tests/module_symbols_test.py $<TARGET_FILE:kittenware_core>
+)
 
 add_library(kittenware_platform STATIC
   ${PORT_SRC}/port/hook.cpp

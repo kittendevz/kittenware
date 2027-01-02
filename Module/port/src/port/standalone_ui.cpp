@@ -842,6 +842,20 @@ void request_restart()
     g_restartRequested.store(true, std::memory_order_release);
 }
 
+void request_switch_instance(const std::string& instanceId)
+{
+    if (instanceId.empty() || instanceId.size() > 128)
+        return;
+    std::lock_guard<std::mutex> lock(g_cmdMu);
+    g_switchInstance = instanceId;
+    g_switchInstanceDirty = true;
+}
+
+void request_new_instance()
+{
+    g_launchInstanceRequested.store(true, std::memory_order_release);
+}
+
 bool poll_ui_event(UiEvent& out)
 {
     std::lock_guard<std::mutex> lock(g_eventMu);
