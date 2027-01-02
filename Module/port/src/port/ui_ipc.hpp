@@ -23,7 +23,8 @@ enum class MsgType : uint16_t
     ClipboardSet = 9, // module -> UI app: set the system clipboard (UTF-8)
     ClipboardText = 10, // UI app -> module: clipboard contents for paste (UTF-8)
     OpenFile = 11, // module -> UI app: open a local file with the desktop default handler (UTF-8 path)
-    OpenUrl = 12 // module -> UI app: open an http(s) URL in the default browser
+    OpenUrl = 12, // module -> UI app: open an http(s) URL in the default browser
+    Restart = 13 // module -> UI app: restart Sober and the kittenware UI
 };
 
 enum InputType : uint8_t

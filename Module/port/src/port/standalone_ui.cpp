@@ -65,6 +65,7 @@ std::mutex g_cmdMu;
 std::deque<uint8_t> g_windowCommands;
 std::deque<std::string> g_openFiles;
 std::deque<std::string> g_openUrls;
+std::atomic<bool> g_restartRequested{false};
 
 std::mutex g_clipMu;
 std::string g_clipPending;
@@ -481,6 +482,8 @@ void UiThread()
                     if (!url.empty() && url.size() <= ipc::kMaxPayload)
                         AppendMessage(outBuffer, ipc::MsgType::OpenUrl, url.data(), static_cast<uint32_t>(url.size()));
                 }
+                if (g_restartRequested.exchange(false, std::memory_order_acq_rel))
+                    AppendMessage(outBuffer, ipc::MsgType::Restart, nullptr, 0);
             }
             if (ok)
             {
@@ -804,6 +807,11 @@ void open_url(const std::string& url)
     std::lock_guard<std::mutex> lock(g_cmdMu);
     if (g_openUrls.size() < 16)
         g_openUrls.push_back(url);
+}
+
+void request_restart()
+{
+    g_restartRequested.store(true, std::memory_order_release);
 }
 
 bool poll_ui_event(UiEvent& out)

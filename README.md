@@ -84,7 +84,7 @@ kittenware
 
 Or click the **kittenware** desktop entry. If you are running straight from the repo, `./sober-launch.sh` does the same thing.
 
-The **OPTIONS** menu has feature toggles, Open logs, Copy diagnostics and an update check. When a newer release exists it offers an Install update button that downloads the release archive, verifies its SHA-256 checksum, and replaces the installed runtime binaries. Nothing is downloaded or installed until you click it. The launcher and desktop entry are left as they are, and you need to restart Sober to use the new module. The options menu also has Switch to main and Switch to dev buttons for moving between the latest release build and the rolling dev build.
+The **OPTIONS** menu has feature toggles, Open logs, Copy diagnostics and an update check. When a newer release exists it offers an Install update button that downloads the release archive, verifies its SHA-256 checksum, and replaces the installed runtime binaries. Nothing is downloaded or installed until you click it. The launcher and desktop entry are left as they are, and you need to restart Sober to use the new module. The options menu also has Switch to main and Switch to dev buttons for moving between the latest release build and the rolling dev build, plus a Restart Sober button that restarts Sober and the UI.
 
 You can also start Flatpak directly with the module preloaded:
 

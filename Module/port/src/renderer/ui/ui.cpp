@@ -1446,6 +1446,17 @@ void kw::render::ui::GuiHost::draw()
 
         full_separator();
         SetCursorPosX(GetCursorPosX() + 1.0f);
+        if (installing)
+        {
+            TextDisabled("Restart Sober is disabled while updating");
+        }
+        else if (outlined_button("Restart Sober", ImVec2(inner_w, row_h)))
+        {
+            ::kw::port::standalone_ui::request_restart();
+        }
+
+        full_separator();
+        SetCursorPosX(GetCursorPosX() + 1.0f);
         if (outlined_button("Close", ImVec2(inner_w, row_h)))
             CloseCurrentPopup();
         draw_panel_frame(GetWindowPos(), GetWindowSize(), true);

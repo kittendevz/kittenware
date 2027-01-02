@@ -35,7 +35,9 @@ jobs:
             -DKITTENWARE_VERSION="${VERSION} [dev]"
           cmake --build build -j"$(nproc)"
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          ctest --test-dir build --output-on-failure
+          python3 tests/restart_test.py
       - name: Package
         run: |
           PKG="kittenware-dev-linux-x86_64"

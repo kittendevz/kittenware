@@ -107,9 +107,9 @@ if [[ -x "${destination_ui}" ]]; then
     pkill -x kittenware-ui >/dev/null 2>&1 || true
     sleep 0.1
     if command -v setsid >/dev/null 2>&1; then
-        setsid "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
+        KITTENWARE_SOBER_PID="$$" setsid "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
     else
-        nohup "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
+        KITTENWARE_SOBER_PID="$$" nohup "${destination_ui}" --hidden >/dev/null 2>&1 < /dev/null &
     fi
 fi
 

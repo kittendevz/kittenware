@@ -12,14 +12,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <fstream>
 #include <poll.h>
 #include <map>
 #include <string>
+#include <csignal>
 #include <sys/file.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -33,6 +37,7 @@
 #pragma GCC diagnostic pop
 
 namespace ipc = kw::port::ui_ipc;
+namespace fs = std::filesystem;
 
 #ifndef KITTENWARE_VERSION
 #define KITTENWARE_VERSION "v1.0.0 [Sober]"
@@ -87,6 +92,196 @@ void OpenUrl(const std::string& url)
     if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)
         return;
     OpenWithDesktop(url);
+}
+
+bool ReadProcCmdline(pid_t pid, std::string& out)
+{
+    std::ifstream in("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
+    if (!in)
+        return false;
+    char buffer[4096]{};
+    in.read(buffer, sizeof(buffer));
+    const std::streamsize n = in.gcount();
+    out.assign(buffer, static_cast<size_t>(n > 0 ? n : 0));
+    for (char& c : out)
+        if (c == '\0')
+            c = ' ';
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return !out.empty();
+}
+
+bool IsSoberProcess(pid_t pid)
+{
+    if (pid <= 1 || pid == ::getpid())
+        return false;
+    std::string cmdline;
+    if (!ReadProcCmdline(pid, cmdline))
+        return false;
+    return cmdline.find("org.vinegarhq.sober") != std::string::npos ||
+           cmdline.find("-- sober") != std::string::npos;
+}
+
+bool ProcessAlive(pid_t pid)
+{
+    if (pid <= 1 || ::kill(pid, 0) != 0)
+        return false;
+    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    if (!stat || !std::getline(stat, line))
+        return false;
+    const size_t close = line.rfind(')');
+    if (close != std::string::npos && close + 2 < line.size())
+    {
+        const char state = line[close + 2];
+        if (state == 'Z' || state == 'X')
+            return false;
+    }
+    return true;
+}
+
+bool ProcessInSoberCgroup(pid_t pid)
+{
+    std::ifstream in("/proc/" + std::to_string(pid) + "/cgroup");
+    std::string line;
+    while (std::getline(in, line))
+    {
+        if (line.find("org.vinegarhq.Sober") != std::string::npos &&
+            line.find("app-flatpak-") != std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+std::vector<pid_t> FindSoberProcesses()
+{
+    std::vector<pid_t> pids;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator("/proc", ec))
+    {
+        if (ec || !entry.is_directory(ec))
+            continue;
+        const std::string name = entry.path().filename().string();
+        if (name.empty() || !std::all_of(name.begin(), name.end(),
+                                         [](unsigned char c) { return std::isdigit(c) != 0; }))
+            continue;
+        const pid_t pid = static_cast<pid_t>(std::strtol(name.c_str(), nullptr, 10));
+        if (pid <= 1 || pid == ::getpid() || !ProcessAlive(pid))
+            continue;
+        if (ProcessInSoberCgroup(pid))
+            pids.push_back(pid);
+    }
+    return pids;
+}
+
+std::string LauncherPath()
+{
+    if (const char* override_launcher = std::getenv("KITTENWARE_LAUNCHER");
+        override_launcher && *override_launcher && ::access(override_launcher, X_OK) == 0)
+        return override_launcher;
+    const char* home = std::getenv("HOME");
+    if (!home || !*home)
+        return {};
+    const std::string path = std::string(home) + "/.local/bin/kittenware";
+    if (::access(path.c_str(), X_OK) == 0)
+        return path;
+    return {};
+}
+
+void StartRestart(SDL_Window* window)
+{
+    static bool restarting = false;
+    if (restarting)
+        return;
+    const std::string launcher = LauncherPath();
+    if (launcher.empty())
+    {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "kittenware",
+                                 "Could not find the kittenware launcher (~/.local/bin/kittenware).", window);
+        return;
+    }
+    pid_t target = 0;
+    if (const char* pid_env = std::getenv("KITTENWARE_SOBER_PID"); pid_env && *pid_env)
+        target = static_cast<pid_t>(std::strtol(pid_env, nullptr, 10));
+    if (target <= 1)
+        target = ::getppid();
+    const bool target_is_sober = IsSoberProcess(target);
+    restarting = true;
+    const pid_t helper = ::fork();
+    if (helper < 0)
+    {
+        restarting = false;
+        const std::string message = std::string("Could not restart Sober: ") + std::strerror(errno);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "kittenware", message.c_str(), window);
+        return;
+    }
+    if (helper == 0)
+    {
+        ::setsid();
+        ::prctl(PR_SET_NAME, "kittenware-restart", 0, 0, 0);
+        const int devnull = ::open("/dev/null", O_RDWR);
+        if (devnull >= 0)
+        {
+            ::dup2(devnull, STDIN_FILENO);
+            ::dup2(devnull, STDOUT_FILENO);
+            ::dup2(devnull, STDERR_FILENO);
+            if (devnull > STDERR_FILENO)
+                ::close(devnull);
+        }
+        ::usleep(300000);
+
+        const pid_t killer = ::fork();
+        if (killer == 0)
+        {
+            ::execlp("flatpak", "flatpak", "kill", "org.vinegarhq.Sober", static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        if (killer > 0)
+        {
+            for (int i = 0; i < 100; ++i)
+            {
+                int status = 0;
+                const pid_t done = ::waitpid(killer, &status, WNOHANG);
+                if (done == killer || (done < 0 && errno != EINTR))
+                    break;
+                ::usleep(50000);
+            }
+            ::kill(killer, SIGKILL);
+            int status = 0;
+            while (::waitpid(killer, &status, 0) < 0 && errno == EINTR)
+            {
+            }
+        }
+
+        // flatpak kill takes care of the app scope. Also terminate anything
+        // still left in that scope (or the launcher process we were given) so
+        // the new launch does not race the old Sober instance.
+        for (int attempt = 0; attempt < 3; ++attempt)
+        {
+            std::vector<pid_t> pids = FindSoberProcesses();
+            if (target_is_sober && ProcessAlive(target))
+                pids.push_back(target);
+            std::sort(pids.begin(), pids.end());
+            pids.erase(std::unique(pids.begin(), pids.end()), pids.end());
+            if (pids.empty())
+                break;
+            for (pid_t pid : pids)
+                ::kill(pid, attempt == 0 ? SIGTERM : SIGKILL);
+            for (int i = 0; i < 40; ++i)
+            {
+                const std::vector<pid_t> remaining = FindSoberProcesses();
+                bool target_alive = target_is_sober && ProcessAlive(target);
+                if (remaining.empty() && !target_alive)
+                    break;
+                ::usleep(50000);
+            }
+        }
+        ::usleep(250000);
+
+        const char* launcher_c = launcher.c_str();
+        ::execl(launcher_c, launcher_c, static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
 }
 
 std::string DataDir()
@@ -587,6 +782,9 @@ struct App
         case ipc::MsgType::OpenUrl:
             if (size > 0 && size <= (16u << 20))
                 OpenUrl(std::string(reinterpret_cast<const char*>(payload), size));
+            break;
+        case ipc::MsgType::Restart:
+            StartRestart(window);
             break;
         case ipc::MsgType::Texture:
             if (size >= sizeof(ipc::TextureOp))

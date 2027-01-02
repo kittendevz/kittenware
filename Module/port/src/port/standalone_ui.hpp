@@ -58,6 +58,7 @@ void request_window_command(uint8_t command);
 void set_clipboard_text(const std::string& utf8);
 void open_file(const std::string& path);
 void open_url(const std::string& url);
+void request_restart();
 
 struct UiEvent
 {
