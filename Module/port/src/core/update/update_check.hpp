@@ -12,6 +12,8 @@ bool IsInstalling();
 bool RestartRequired();
 bool InstallFailed();
 void InstallAsync();
+void SwitchChannelAsync(const std::string& channel);
+std::string CurrentChannel();
 std::string StatusText();
 std::string LatestTag();
 std::string ReleasesUrl();

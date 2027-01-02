@@ -1,0 +1,67 @@
+name: dev release
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dev-release-build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel-20261227.0.654923@sha256:b24d40a3edadc14246e3a45f250e92e4f3b64a2ba56d0ba9af91e22e3f5f9dd8
+    steps:
+      - name: Pin package snapshot
+        run: |
+          printf 'Server=https://archive.archlinux.org/repos/2026/12/27/$repo/os/$arch\n' \
+            > /etc/pacman.d/mirrorlist
+      - name: Bootstrap container
+        run: pacman -Syu --noconfirm --needed git nodejs
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install dependencies
+        run: |
+          pacman -S --noconfirm --needed \
+            base-devel cmake pkgconf dbus wayland sdl3 curl zstd zlib libx11 github-cli
+      - name: Build
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          VERSION="$(git describe --tags --always --dirty)"
+          cmake -S Module -B build -DCMAKE_BUILD_TYPE=Release \
+            -DKITTENWARE_VERSION="${VERSION} [dev]"
+          cmake --build build -j"$(nproc)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          PKG="kittenware-dev-linux-x86_64"
+          mkdir -p "dist/${PKG}/assets"
+          cp build/libroblox_module.so build/kittenware-ui build/kittenware-mcp build/decompiler-linux build/Tovek-LICENSE.txt "dist/${PKG}/"
+          cp install.sh sober-launch.sh kittenware.desktop README.md LICENSE THIRD_PARTY_NOTICES.md "dist/${PKG}/"
+          cp assets/kittenware*.png "dist/${PKG}/assets/"
+          chmod +x "dist/${PKG}/install.sh" "dist/${PKG}/sober-launch.sh"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          (cd dist && sha256sum "${PKG}.tar.gz" > SHA256SUMS.txt)
+          ls -lh dist
+      - name: Publish dev prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          PKG="kittenware-dev-linux-x86_64"
+          NOTES="Rolling dev build from ${GITHUB_SHA}"
+          if gh release view dev --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload dev "dist/${PKG}.tar.gz" dist/SHA256SUMS.txt \
+              --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release edit dev --prerelease --title "kittenware dev build" \
+              --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create dev "dist/${PKG}.tar.gz" dist/SHA256SUMS.txt \
+              --prerelease --title "kittenware dev build" \
+              --target "${GITHUB_SHA}" --notes "${NOTES}" \
+              --repo "${GITHUB_REPOSITORY}"
+          fi

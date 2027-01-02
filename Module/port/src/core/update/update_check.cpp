@@ -35,8 +35,10 @@ namespace
 namespace fs = std::filesystem;
 
 constexpr const char* kApiUrl = "https://api.github.com/repos/kittendevz/kittenware/releases/latest";
+constexpr const char* kDevReleaseUrl = "https://api.github.com/repos/kittendevz/kittenware/releases/tags/dev";
 constexpr const char* kDefaultReleasesUrl = "https://github.com/kittendevz/kittenware/releases/latest";
 constexpr const char* kAssetPrefix = "https://github.com/kittendevz/kittenware/releases/download/";
+constexpr const char* kTarballSuffix = "-linux-x86_64.tar.gz";
 
 std::mutex g_mutex;
 std::atomic<bool> g_checking{false};
@@ -166,7 +168,6 @@ bool HttpGetText(const std::string& url, std::string& out, size_t limit, long ti
 struct ProgressState
 {
     int lastPercent = -1;
-    bool reportedDownloading = false;
 };
 
 int WriteFile(char* ptr, size_t size, size_t nmemb, void* userdata)
@@ -281,6 +282,81 @@ bool ParseChecksum(const std::string& checksums, const std::string& filename, st
     return false;
 }
 
+struct ReleaseTarget
+{
+    std::string channel;
+    std::string tag;
+    std::string tarballName;
+    std::string tarballUrl;
+    std::string checksumUrl;
+};
+
+bool FetchReleaseTarget(const std::string& channel, ReleaseTarget& target, std::string& error)
+{
+    const bool dev = channel == "dev";
+    std::string responseText;
+    if (!HttpGetText(dev ? kDevReleaseUrl : kApiUrl, responseText, 1024 * 1024, 12, error))
+    {
+        if (dev && error == "HTTP 404")
+            error = "no dev build published yet";
+        return false;
+    }
+    try
+    {
+        const nlohmann::json release = nlohmann::json::parse(responseText);
+        ReleaseTarget parsed;
+        parsed.channel = channel;
+        parsed.tag = release.value("tag_name", std::string{});
+        if (parsed.tag.empty())
+        {
+            error = "release has no tag";
+            return false;
+        }
+        if (release.contains("assets") && release["assets"].is_array())
+        {
+            for (const auto& asset : release["assets"])
+            {
+                if (!asset.is_object())
+                    continue;
+                const std::string name = asset.value("name", std::string{});
+                const std::string assetUrl = asset.value("browser_download_url", std::string{});
+                if (!ValidAssetUrl(assetUrl))
+                    continue;
+                if (name == "SHA256SUMS.txt")
+                {
+                    parsed.checksumUrl = assetUrl;
+                    continue;
+                }
+                if (name.rfind("kittenware-", 0) != 0 ||
+                    name.size() <= std::strlen(kTarballSuffix) ||
+                    name.compare(name.size() - std::strlen(kTarballSuffix),
+                                 std::strlen(kTarballSuffix), kTarballSuffix) != 0)
+                    continue;
+                if (dev)
+                {
+                    if (name.rfind("kittenware-dev-", 0) == 0)
+                    {
+                        parsed.tarballName = name;
+                        parsed.tarballUrl = assetUrl;
+                    }
+                }
+                else if (parsed.tarballName.empty())
+                {
+                    parsed.tarballName = name;
+                    parsed.tarballUrl = assetUrl;
+                }
+            }
+        }
+        target = std::move(parsed);
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        error = std::string("could not parse release metadata: ") + e.what();
+        return false;
+    }
+}
+
 std::string FindInstallDir(std::string& error)
 {
     if (const char* overrideDir = std::getenv("KITTENWARE_INSTALL_DIR"); overrideDir && *overrideDir)
@@ -314,7 +390,7 @@ std::string FindInstallDir(std::string& error)
     return {};
 }
 
-void InstallWorker(std::string tarballName, std::string tarballUrl, std::string checksumUrl, std::string latestTag)
+void InstallWorker(ReleaseTarget target)
 {
     std::string workDir;
     bool success = false;
@@ -331,6 +407,19 @@ void InstallWorker(std::string tarballName, std::string tarballUrl, std::string 
 
     try
     {
+        if (target.tarballUrl.empty())
+        {
+            SetStatus(target.channel == "dev" ? "finding dev build..." : "finding main build...");
+            std::string error;
+            if (!FetchReleaseTarget(target.channel.empty() ? "main" : target.channel, target, error))
+                throw std::runtime_error(error);
+        }
+        if (target.tag.empty())
+            target.tag = target.channel == "dev" ? "dev build" : "main build";
+        if (target.tarballUrl.empty() || target.checksumUrl.empty())
+            throw std::runtime_error(target.channel == "dev" ? "dev release has no downloadable build"
+                                                             : "release has no downloadable build");
+
         const fs::path updatesRoot = fs::path(kw::port::data_dir()) / "updates";
         std::error_code ec;
         fs::create_directories(updatesRoot, ec);
@@ -341,10 +430,10 @@ void InstallWorker(std::string tarballName, std::string tarballUrl, std::string 
         std::string checksums;
         SetStatus("checking update checksums...");
         std::string error;
-        if (!HttpGetText(checksumUrl, checksums, 1024 * 1024, 30, error))
+        if (!HttpGetText(target.checksumUrl, checksums, 1024 * 1024, 30, error))
             throw std::runtime_error("could not fetch checksums: " + error);
         std::string expectedHash;
-        if (!ParseChecksum(checksums, tarballName, expectedHash, error))
+        if (!ParseChecksum(checksums, target.tarballName, expectedHash, error))
             throw std::runtime_error(error);
 
         std::string workTemplate = (updatesRoot / "update-XXXXXX").string();
@@ -357,7 +446,7 @@ void InstallWorker(std::string tarballName, std::string tarballUrl, std::string 
         const std::string archivePath = (fs::path(workDir) / "update.tar.gz").string();
 
         SetStatus("downloading update...");
-        if (!DownloadFile(tarballUrl, archivePath, 300, error))
+        if (!DownloadFile(target.tarballUrl, archivePath, 300, error))
             throw std::runtime_error(error);
 
         SetStatus("verifying update...");
@@ -408,8 +497,13 @@ void InstallWorker(std::string tarballName, std::string tarballUrl, std::string 
             g_can_install = false;
             g_restart_required = true;
             g_install_failed = false;
-            g_status = "updated to " + latestTag + "; restart Sober to use it";
-            LOGF("Update", "installed update %s", latestTag.c_str());
+            if (target.channel == "dev")
+                g_status = "installed dev build; restart Sober to use it";
+            else if (target.channel == "main")
+                g_status = "installed main build " + target.tag + "; restart Sober to use it";
+            else
+                g_status = "updated to " + target.tag + "; restart Sober to use it";
+            LOGF("Update", "installed update %s", target.tag.c_str());
         }
         else
         {
@@ -436,16 +530,15 @@ void CheckAsync()
             std::string status = "update check failed";
             std::string latest;
             std::string url = kDefaultReleasesUrl;
-            std::string tarballName, tarballUrl, checksumUrl;
+            ReleaseTarget target;
+            bool targetValid = false;
             try
             {
-                std::string responseText;
                 std::string error;
-                if (HttpGetText(kApiUrl, responseText, 1024 * 1024, 12, error))
+                if (FetchReleaseTarget("main", target, error))
                 {
-                    const nlohmann::json release = nlohmann::json::parse(responseText);
-                    latest = release.value("tag_name", std::string{});
-                    url = release.value("html_url", url);
+                    latest = target.tag;
+                    url = "https://github.com/kittendevz/kittenware/releases/tag/" + latest;
                     if (latest.empty())
                     {
                         status = "no releases published yet";
@@ -453,36 +546,16 @@ void CheckAsync()
                     else if (IsNewer(latest, ProductInfo::Version))
                     {
                         available = true;
+                        canInstall = !target.tarballUrl.empty() && !target.checksumUrl.empty();
+                        targetValid = canInstall;
                         status = "update available: " + latest;
-                        if (release.contains("assets") && release["assets"].is_array())
-                        {
-                            for (const auto& asset : release["assets"])
-                            {
-                                if (!asset.is_object())
-                                    continue;
-                                const std::string name = asset.value("name", std::string{});
-                                const std::string assetUrl = asset.value("browser_download_url", std::string{});
-                                if (name == "SHA256SUMS.txt" && ValidAssetUrl(assetUrl))
-                                    checksumUrl = assetUrl;
-                                else if (name.rfind("kittenware-", 0) == 0 &&
-                                         name.size() > std::strlen("-linux-x86_64.tar.gz") &&
-                                         name.compare(name.size() - std::strlen("-linux-x86_64.tar.gz"),
-                                                      std::strlen("-linux-x86_64.tar.gz"), "-linux-x86_64.tar.gz") == 0 &&
-                                         ValidAssetUrl(assetUrl))
-                                {
-                                    tarballName = name;
-                                    tarballUrl = assetUrl;
-                                }
-                            }
-                        }
-                        canInstall = !tarballName.empty() && !tarballUrl.empty() && !checksumUrl.empty();
                     }
                     else
                     {
                         status = "up to date";
                     }
                 }
-                else if (error == "HTTP 404")
+                else if (error.rfind("HTTP 404", 0) == 0)
                 {
                     status = "no releases published yet";
                 }
@@ -500,9 +573,18 @@ void CheckAsync()
             g_available = available;
             g_can_install = canInstall;
             g_install_failed = false;
-            g_tarballName = std::move(tarballName);
-            g_tarballUrl = std::move(tarballUrl);
-            g_checksumUrl = std::move(checksumUrl);
+            if (targetValid)
+            {
+                g_tarballName = target.tarballName;
+                g_tarballUrl = target.tarballUrl;
+                g_checksumUrl = target.checksumUrl;
+            }
+            else
+            {
+                g_tarballName.clear();
+                g_tarballUrl.clear();
+                g_checksumUrl.clear();
+            }
             g_status = status;
             g_latestTag = latest;
             g_releaseUrl = url;
@@ -550,7 +632,7 @@ void InstallAsync()
     if (g_installing.exchange(true, std::memory_order_acq_rel))
         return;
     EnsureCurl();
-    std::string tarballName, tarballUrl, checksumUrl, latestTag;
+    ReleaseTarget target;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (!g_available || !g_can_install)
@@ -559,19 +641,42 @@ void InstallAsync()
             g_installing.store(false, std::memory_order_release);
             return;
         }
-        tarballName = g_tarballName;
-        tarballUrl = g_tarballUrl;
-        checksumUrl = g_checksumUrl;
-        latestTag = g_latestTag;
+        target.channel = "main";
+        target.tag = g_latestTag;
+        target.tarballName = g_tarballName;
+        target.tarballUrl = g_tarballUrl;
+        target.checksumUrl = g_checksumUrl;
+        g_install_failed = false;
     }
+    SetStatus("starting update...");
+    std::thread(InstallWorker, std::move(target)).detach();
+}
+
+void SwitchChannelAsync(const std::string& channel)
+{
+    if (channel != "main" && channel != "dev")
+        return;
+    if (g_installing.exchange(true, std::memory_order_acq_rel))
+        return;
+    EnsureCurl();
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_install_failed = false;
     }
-    SetStatus("starting update...");
-    std::thread(InstallWorker, std::move(tarballName), std::move(tarballUrl), std::move(checksumUrl),
-                std::move(latestTag))
-        .detach();
+    SetStatus(channel == "dev" ? "switching to dev build..." : "switching to main build...");
+    ReleaseTarget target;
+    target.channel = channel;
+    std::thread(InstallWorker, std::move(target)).detach();
+}
+
+std::string CurrentChannel()
+{
+    const std::string version = ProductInfo::Version;
+    if (version.find("[dev]") != std::string::npos)
+        return "dev";
+    if (version.find("[main]") != std::string::npos)
+        return "main";
+    return "unknown";
 }
 
 std::string StatusText()

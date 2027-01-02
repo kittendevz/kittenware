@@ -1425,6 +1425,25 @@ void kw::render::ui::GuiHost::draw()
             UpdateCheck::CheckAsync();
         }
 
+        Text("Build channel: %s", UpdateCheck::CurrentChannel().c_str());
+        SetCursorPosX(GetCursorPosX() + 1.0f);
+        if (installing)
+        {
+            TextDisabled("Switching builds is disabled while updating");
+        }
+        else if (restart_required)
+        {
+            TextDisabled("Restart Sober before switching builds");
+        }
+        else
+        {
+            if (outlined_button("Switch to main", ImVec2(half_w, row_h)))
+                UpdateCheck::SwitchChannelAsync("main");
+            SameLine(0.0f, gap);
+            if (outlined_button("Switch to dev", ImVec2(inner_w - half_w - gap, row_h)))
+                UpdateCheck::SwitchChannelAsync("dev");
+        }
+
         full_separator();
         SetCursorPosX(GetCursorPosX() + 1.0f);
         if (outlined_button("Close", ImVec2(inner_w, row_h)))
