@@ -1428,14 +1428,15 @@ void kw::render::ui::GuiHost::draw()
             g_instances = ::kw::port::instance_registry::List(::kw::port::data_dir(), 10000);
         }
         Text("%zu running", g_instances.size());
-        SetCursorPosX(GetCursorPosX() + 1.0f);
-        if (outlined_button("Launch new instance", ImVec2(inner_w, row_h)))
-        {
-            ::kw::port::standalone_ui::request_new_instance();
-            g_status = "Launching new instance...";
-        }
-        TextDisabled("Starts another Sober window with its own profile and signs in separately.");
-        TextDisabled("The Instance picker switches to it when it is ready.");
+        // launching new instances is too messy to add right now
+        // SetCursorPosX(GetCursorPosX() + 1.0f);
+        // if (outlined_button("Launch new instance", ImVec2(inner_w, row_h)))
+        // {
+        //     ::kw::port::standalone_ui::request_new_instance();
+        //     g_status = "Launching new instance...";
+        // }
+        // TextDisabled("Starts another Sober window with its own profile and signs in separately.");
+        // TextDisabled("The Instance picker switches to it when it is ready.");
 
         full_separator();
         TextDisabled("Updates");

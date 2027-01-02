@@ -25,7 +25,8 @@ while (($#)); do
             module_set=1
             shift 2
             ;;
-        --new-instance) new_instance=1; shift ;;
+        # launching new instances is too messy to add right now
+        # --new-instance) new_instance=1; shift ;;
         --probe) extra_env+=(--env=KITTENWARE_OVERLAY_PROBE=1); shift ;;
         --trace) extra_env+=(--env=KITTENWARE_PROBE_TRACE=1); shift ;;
         --steps) extra_env+=(--env=KITTENWARE_PROBE_STEPS=1); shift ;;

@@ -84,7 +84,7 @@ kittenware
 
 Or click the **kittenware** desktop entry. If you are running straight from the repo, `./sober-launch.sh` does the same thing.
 
-The **OPTIONS** menu has feature toggles, Open logs, Copy diagnostics, instance controls and an update check. When a newer release exists it offers an Install update button that downloads the release archive, verifies its SHA-256 checksum, and replaces the installed runtime binaries. Nothing is downloaded or installed until you click it. The launcher and desktop entry are left as they are, and you need to restart Sober to use the new module. The options menu also has Switch to main and Switch to dev buttons for moving between the latest release build and the rolling dev build, plus a Restart Sober button that restarts the selected Sober instance and the UI. The Instances section has a Launch new instance button that opens another Sober window with its own profile.
+The **OPTIONS** menu has feature toggles, Open logs, Copy diagnostics, instance controls and an update check. When a newer release exists it offers an Install update button that downloads the release archive, verifies its SHA-256 checksum, and replaces the installed runtime binaries. Nothing is downloaded or installed until you click it. The launcher and desktop entry are left as they are, and you need to restart Sober to use the new module. The options menu also has Switch to main and Switch to dev buttons for moving between the latest release build and the rolling dev build, plus a Restart Sober button that restarts the selected Sober instance and the UI.
 
 You can also start Flatpak directly with the module preloaded:
 
@@ -96,9 +96,7 @@ flatpak run --env=LD_PRELOAD=/var/data/sober/libroblox_module.so org.vinegarhq.S
 
 Each running kittenware module registers its own instance id, UI socket and control entry in the shared runtime instance registry. The single UI window connects to the selected instance, and the Instance picker near OPTIONS lets you switch between live instances. The picker shows the account name, place id and PID when they are available. Execute and Restart Sober both apply to the selected instance.
 
-Sober blocks multiple instances inside one profile, so kittenware launches extra instances with separate profiles. Use **OPTIONS > Instances > Launch new instance** or run `kittenware --new-instance`. The new profile is created under `~/.local/share/kittenware/profiles/`, starts from a copy of your current Sober data, and can sign in separately from the first instance. The first launch copies the Sober data directory (around 550 MB); the cache is not copied, so a new profile may rebuild caches on its first run. The UI switches to the new instance once it is ready.
-
-If you start extra instances yourself, keep kittenware's runtime directory available so they appear together in the picker. The instance registry is shared under `/run/user/<uid>/app/org.vinegarhq.Sober/kittenware/instances`.
+Automatic launching of extra instances is disabled for now because Sober's single-instance handling is too messy to support reliably. If you start extra instances yourself, keep kittenware's runtime directory available so they appear together in the picker. The instance registry is shared under `/run/user/<uid>/app/org.vinegarhq.Sober/kittenware/instances`.
 
 There is also a tiny fallback launcher in `Injector/fd_launch.c` if you need it:
 
@@ -115,7 +113,6 @@ Everything persistent is stored under `~/.var/app/org.vinegarhq.Sober/data/kitte
 - `autoexec/`: scripts that run automatically
 - `settings/`: saved tabs in `tabs.json`, save-instance settings, and feature toggles
 - `instances/` in the shared runtime directory (`/run/user/<uid>/app/org.vinegarhq.Sober/kittenware/instances`): one record per running instance with its socket, control port, account, place id and PID
-- `~/.local/share/kittenware/profiles/`: separate Sober profiles created by Launch new instance
 
 Tabs and their contents are saved in `settings/tabs.json` when you edit them and are restored next time you open the UI. Delete `settings/` if you want the executor to forget everything, including your tabs. You have been warned.
 

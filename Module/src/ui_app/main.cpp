@@ -354,49 +354,53 @@ std::string LauncherPath()
     return {};
 }
 
-bool StartNewInstance(SDL_Window* window, const std::string& instanceId, const std::string& profileId)
-{
-    const std::string launcher = LauncherPath();
-    if (launcher.empty())
-    {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "kittenware",
-                                 "Could not find the kittenware launcher (~/.local/bin/kittenware).", window);
-        return false;
-    }
-    const pid_t helper = ::fork();
-    if (helper < 0)
-    {
-        const std::string message = std::string("Could not launch a new instance: ") + std::strerror(errno);
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "kittenware", message.c_str(), window);
-        return false;
-    }
-    if (helper == 0)
-    {
-        ::setsid();
-        ::prctl(PR_SET_NAME, "kittenware-launch", 0, 0, 0);
-        const int devnull = ::open("/dev/null", O_RDWR);
-        if (devnull >= 0)
-        {
-            ::dup2(devnull, STDIN_FILENO);
-            ::dup2(devnull, STDOUT_FILENO);
-            ::dup2(devnull, STDERR_FILENO);
-            if (devnull > STDERR_FILENO)
-                ::close(devnull);
-        }
-        ::unsetenv("KITTENWARE_INSTANCE_ID");
-        ::unsetenv("KITTENWARE_SOBER_PID");
-        ::setenv("KITTENWARE_NEW_INSTANCE_ID", instanceId.c_str(), 1);
-        ::setenv("KITTENWARE_PROFILE_ID", profileId.c_str(), 1);
-        const char* launcher_c = launcher.c_str();
-        ::execl(launcher_c, launcher_c, "--new-instance", static_cast<char*>(nullptr));
-        ::_exit(127);
-    }
-    return true;
-}
+// launching new instances is too messy to add right now
+// bool StartNewInstance(SDL_Window* window, const std::string& instanceId, const std::string& profileId)
+// {
+//     const std::string launcher = LauncherPath();
+//     if (launcher.empty())
+//     {
+//         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "kittenware",
+//                                  "Could not find the kittenware launcher (~/.local/bin/kittenware).", window);
+//         return false;
+//     }
+//     const pid_t helper = ::fork();
+//     if (helper < 0)
+//     {
+//         const std::string message = std::string("Could not launch a new instance: ") + std::strerror(errno);
+//         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "kittenware", message.c_str(), window);
+//         return false;
+//     }
+//     if (helper == 0)
+//     {
+//         ::setsid();
+//         ::prctl(PR_SET_NAME, "kittenware-launch", 0, 0, 0);
+//         const int devnull = ::open("/dev/null", O_RDWR);
+//         if (devnull >= 0)
+//         {
+//             ::dup2(devnull, STDIN_FILENO);
+//             ::dup2(devnull, STDOUT_FILENO);
+//             ::dup2(devnull, STDERR_FILENO);
+//             if (devnull > STDERR_FILENO)
+//                 ::close(devnull);
+//         }
+//         ::unsetenv("KITTENWARE_INSTANCE_ID");
+//         ::unsetenv("KITTENWARE_SOBER_PID");
+//         ::setenv("KITTENWARE_NEW_INSTANCE_ID", instanceId.c_str(), 1);
+//         ::setenv("KITTENWARE_PROFILE_ID", profileId.c_str(), 1);
+//         const char* launcher_c = launcher.c_str();
+//         ::execl(launcher_c, launcher_c, "--new-instance", static_cast<char*>(nullptr));
+//         ::_exit(127);
+//     }
+//     return true;
+// }
 
 bool StartRestart(SDL_Window* window, const std::string& instanceId, uint32_t hostPid, bool legacyKillAll,
                   const std::string& profileHome, const std::string& profileId, const std::string& relaunchId)
 {
+    (void)profileHome;
+    (void)profileId;
+    (void)relaunchId;
     static bool restarting = false;
     if (restarting)
         return false;
@@ -522,30 +526,31 @@ bool StartRestart(SDL_Window* window, const std::string& instanceId, uint32_t ho
         ::usleep(250000);
 
         const char* launcher_c = launcher.c_str();
-        if (!profileHome.empty())
-        {
-            const char* envHome = std::getenv("KITTENWARE_BASE_HOME");
-            const char* hostHome = std::getenv("HOME");
-            const std::string baseHome = (envHome && *envHome) ? envHome : ((hostHome && *hostHome) ? hostHome : "");
-            const std::string profileRoot = fs::path(profileHome).parent_path().string();
-            const std::string profileName =
-                !profileId.empty() ? profileId : fs::path(profileHome).filename().string();
-            const std::string nextId =
-                !relaunchId.empty() ? relaunchId : ::kw::port::instance_registry::GenerateId();
-            ::unsetenv("KITTENWARE_INSTANCE_ID");
-            ::unsetenv("KITTENWARE_SOBER_PID");
-            if (!baseHome.empty())
-                ::setenv("KITTENWARE_BASE_HOME", baseHome.c_str(), 1);
-            if (!profileRoot.empty())
-                ::setenv("KITTENWARE_PROFILE_ROOT", profileRoot.c_str(), 1);
-            ::setenv("KITTENWARE_PROFILE_ID", profileName.c_str(), 1);
-            ::setenv("KITTENWARE_NEW_INSTANCE_ID", nextId.c_str(), 1);
-            ::execl(launcher_c, launcher_c, "--new-instance", static_cast<char*>(nullptr));
-        }
-        else
-        {
-            ::execl(launcher_c, launcher_c, static_cast<char*>(nullptr));
-        }
+        // launching new instances is too messy to add right now
+        // if (!profileHome.empty())
+        // {
+        //     const char* envHome = std::getenv("KITTENWARE_BASE_HOME");
+        //     const char* hostHome = std::getenv("HOME");
+        //     const std::string baseHome = (envHome && *envHome) ? envHome : ((hostHome && *hostHome) ? hostHome : "");
+        //     const std::string profileRoot = fs::path(profileHome).parent_path().string();
+        //     const std::string profileName =
+        //         !profileId.empty() ? profileId : fs::path(profileHome).filename().string();
+        //     const std::string nextId =
+        //         !relaunchId.empty() ? relaunchId : ::kw::port::instance_registry::GenerateId();
+        //     ::unsetenv("KITTENWARE_INSTANCE_ID");
+        //     ::unsetenv("KITTENWARE_SOBER_PID");
+        //     if (!baseHome.empty())
+        //         ::setenv("KITTENWARE_BASE_HOME", baseHome.c_str(), 1);
+        //     if (!profileRoot.empty())
+        //         ::setenv("KITTENWARE_PROFILE_ROOT", profileRoot.c_str(), 1);
+        //     ::setenv("KITTENWARE_PROFILE_ID", profileName.c_str(), 1);
+        //     ::setenv("KITTENWARE_NEW_INSTANCE_ID", nextId.c_str(), 1);
+        //     ::execl(launcher_c, launcher_c, "--new-instance", static_cast<char*>(nullptr));
+        // }
+        // else
+        // {
+        ::execl(launcher_c, launcher_c, static_cast<char*>(nullptr));
+        // }
         ::_exit(127);
     }
     return true;
@@ -1168,19 +1173,20 @@ struct App
                     pendingSwitchId = requested;
             }
             break;
-        case ipc::MsgType::LaunchInstance:
-        {
-            if (explicitSocket)
-                break;
-            const std::string launchedId = ::kw::port::instance_registry::GenerateId();
-            const std::string profileId = "p-" + launchedId;
-            if (StartNewInstance(window, launchedId, profileId))
-            {
-                pendingAutoSwitchId = launchedId;
-                pendingAutoSwitchSince = std::chrono::steady_clock::now();
-            }
-            break;
-        }
+// launching new instances is too messy to add right now
+//         case ipc::MsgType::LaunchInstance:
+//         {
+//             if (explicitSocket)
+//                 break;
+//             const std::string launchedId = ::kw::port::instance_registry::GenerateId();
+//             const std::string profileId = "p-" + launchedId;
+//             if (StartNewInstance(window, launchedId, profileId))
+//             {
+//                 pendingAutoSwitchId = launchedId;
+//                 pendingAutoSwitchSince = std::chrono::steady_clock::now();
+//             }
+//             break;
+//         }
         case ipc::MsgType::Texture:
             if (size >= sizeof(ipc::TextureOp))
             {
